@@ -26,7 +26,8 @@ from pathlib import Path
 PORT = 8766
 SERVICE = "_obddrive._tcp"
 CONFIG = Path(os.environ.get("OBD_PAIRING", Path.home() / ".config" / "obd-drive" / "pairing.json"))
-NAME_RE = re.compile(r"^trip-\d{8}-\d{4}(-\d+)?\.jsonl\.gz$")
+NAME_RE = re.compile(r"^trip-\d{8}-\d{4}(-\d+)?(\.jsonl\.gz)?$")
+FILE_RE = re.compile(r"^(manifest\.json|end\.json|seg-\d{4}\.(jsonl|imu\.bin)\.gz)$")
 EXIT_OK, EXIT_NOTHING, EXIT_NOT_FOUND, EXIT_AUTH = 0, 3, 4, 5
 
 
@@ -183,32 +184,52 @@ def sha256_file(path: Path) -> str:
 
 
 def download(bridge: Bridge, meta: dict, dest: Path) -> Path:
+    """One web-recorded file, or (meta["files"]) a bridge-recorded folder: every file verified, then renamed into place."""
     name = meta["name"]
     if not NAME_RE.match(name):
         raise PullError(f"bridge offered a bad file name: {name!r}", EXIT_AUTH)
+    if meta.get("files"):
+        staging = dest / ".partial" / name
+        staging.mkdir(parents=True, exist_ok=True)
+        for f in meta["files"]:
+            if not FILE_RE.match(f.get("name", "")):
+                raise PullError(f"{name}: bad file name inside the trip: {f.get('name')!r}", EXIT_AUTH)
+            fetch_file(bridge, f"/v1/trips/{name}/files/{f['name']}", staging / f["name"], int(f["bytes"]), f["sha256"])
+        final = dest / name
+        if final.exists():
+            raise PullError(f"{name}: already exists", EXIT_NOT_FOUND)
+        staging.replace(final)
+        return final
     partial_dir = dest / ".partial"
     partial_dir.mkdir(parents=True, exist_ok=True)
     partial = partial_dir / name
+    fetch_file(bridge, f"/v1/trips/{name}", partial, int(meta["bytes"]), meta["sha256"])
+    final = dest / name
+    partial.replace(final)
+    return final
+
+
+def fetch_file(bridge: Bridge, path: str, partial: Path, size: int, sha256: str) -> None:
+    """Download with resume into `partial`; verify size and hash, else delete it and fail."""
+    if partial.exists() and partial.stat().st_size == size and sha256_file(partial) == sha256.lower():
+        return
     have = partial.stat().st_size if partial.exists() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
-    res, conn = bridge.request("GET", f"/v1/trips/{name}", headers=headers, stream=True)
+    res, conn = bridge.request("GET", path, headers=headers, stream=True)
     try:
         if res.status == 416 or (have and res.status == 200):
             have = 0
             partial.unlink(missing_ok=True)
         if res.status not in (200, 206):
-            raise PullError(f"{name}: HTTP {res.status}", EXIT_NOT_FOUND)
+            raise PullError(f"{partial.name}: HTTP {res.status}", EXIT_NOT_FOUND)
         with partial.open("ab" if have and res.status == 206 else "wb") as f:
             for chunk in iter(lambda: res.read(1 << 16), b""):
                 f.write(chunk)
     finally:
         conn.close()
-    if partial.stat().st_size != int(meta["bytes"]) or sha256_file(partial) != meta["sha256"].lower():
+    if partial.stat().st_size != size or sha256_file(partial) != sha256.lower():
         partial.unlink(missing_ok=True)
-        raise PullError(f"{name}: downloaded file does not match the announced size/hash", EXIT_NOT_FOUND)
-    final = dest / name
-    partial.replace(final)
-    return final
+        raise PullError(f"{partial.name}: downloaded file does not match the announced size/hash", EXIT_NOT_FOUND)
 
 
 def cmd_pull(args, config_path: Path, out=print) -> int:
@@ -233,7 +254,9 @@ def cmd_pull(args, config_path: Path, out=print) -> int:
     new = [t for t in trips if NAME_RE.match(t.get("name", "")) and not (dest / t["name"]).exists()]
     already = [t for t in trips if (dest / t.get("name", "")).exists() and t.get("pulledAt") is None]
     for t in already:   # we have it (earlier run died before the ack): just acknowledge
-        if not args.dry_run and sha256_file(dest / t["name"]) == t["sha256"].lower():
+        local = dest / t["name"]
+        local_sha = sha256_file(local / "manifest.json") if local.is_dir() else sha256_file(local)
+        if not args.dry_run and local_sha == t["sha256"].lower():
             bridge.request("POST", f"/v1/trips/{t['name']}/ack", {"sha256": t["sha256"]})
     if not new:
         out(f"Nothing new: {len(trips)} trip{'s' if len(trips) != 1 else ''} on the bridge, all already in {dest}")
@@ -252,7 +275,12 @@ def cmd_pull(args, config_path: Path, out=print) -> int:
     for p in paths:
         out(str(p))
     if args.report:
-        subprocess.run([sys.executable, str(Path(__file__).with_name("trip_report.py")), *map(str, paths)], check=False)
+        files = [p for p in paths if p.is_file()]
+        if files:
+            subprocess.run([sys.executable, str(Path(__file__).with_name("trip_report.py")), *map(str, files)], check=False)
+        for p in paths:
+            if p.is_dir():
+                subprocess.run([sys.executable, str(Path(__file__).with_name("ingest.py")), str(p)], check=False)
     return EXIT_OK
 
 

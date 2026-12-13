@@ -20,6 +20,7 @@ import { Recorder } from "./log/recorder.js";
 import { TripsSheet, fmtBytes } from "./log/trips-sheet.js";
 import { attachMotion } from "./log/motion.js";
 import { BridgeTrips, syncTripsToBridge } from "./log/bridge-trips.js";
+import { BridgeRec } from "./log/bridge-rec.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -31,6 +32,7 @@ let link = null, poller = null, wakeLock = null, sessionId = 0, recorder = null,
 const MODE06_DELAY_MS = 5000, MODE06_REPEAT_MIN_MS = 10 * 60_000, MODE06_WARM_C = 70;
 let usingBridge = false, bridgeSyncing = false;
 const bridgeTrips = new BridgeTrips();
+const bridgeRec = new BridgeRec();   // native recording on the bridge (sensors, raw ELM traffic) mirrors our rows
 const tripStore = createTripStore(idbKv());
 const dash = new Dashboard(settings);
 dash.onTileTap = (spec) => dash.openSpark(spec);
@@ -124,7 +126,8 @@ function loggableSettings(s) { const { tomtomKey, pendingFills, ...rest } = s; r
 async function startRecorder() {
   if (!settings.recordTrips || !poller) return;
   const fills = settings.pendingFills ?? [];
-  const r = new Recorder({ store: tripStore, gps: settings.recordGps });
+  const r = new Recorder({ store: tripStore, gps: settings.recordGps, onRow: usingBridge ? (row) => bridgeRec.row(row) : null });
+  if (usingBridge) r.onHdr = (hdr) => bridgeRec.begin(hdr);   // also fires on an engine-restart rotation
   try {
     await tripStore.closeStale();   // a tab killed mid-trip leaves its record open; close it so it can be shared and evicted
     await r.start({ app: APP_VERSION, build: buildSha, vin: poller.vin, adapter: link?.ident ?? null, protocol: link?.protocol ?? null, batch: poller.batchSize,
@@ -155,8 +158,10 @@ async function stopRecorder(reason) {
   if (warm) await Promise.race([readMonitors("end"), new Promise((res) => setTimeout(res, 6000))]);
   recorder = null;
   const { marks, ...coolant } = dash.lastCoolant ?? {};
-  try { await r.end({ reason, coolant, battery: dash.lastCtx?.d?.battery ?? null }); }
+  const summary = { reason, coolant, battery: dash.lastCtx?.d?.battery ?? null };
+  try { await r.end(summary); }
   catch (err) { console.warn("trip end", err); }
+  bridgeRec.end({ ...summary, trip: dash.lastTrip ?? null }, reason);
   if ($("settings-sheet").open) renderTripsStatus();
 }
 async function renderTripsStatus() {

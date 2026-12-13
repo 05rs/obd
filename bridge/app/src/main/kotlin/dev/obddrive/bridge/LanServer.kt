@@ -86,6 +86,8 @@ class LanServer(
             return Http.json(401, JSONObject().put("error", "unauthorized"))
         }
         failures = 0
+        val inFolder = Regex("^/v1/trips/([^/]+)/files/([^/]+)$").find(path)
+        if (inFolder != null && req.method == "GET") return folderFile(inFolder.groupValues[1], inFolder.groupValues[2], req)
         val tripName = Regex("^/v1/trips/([^/]+)(/ack)?$").find(path)
         return when {
             req.method == "GET" && path == "/v1/health" -> Http.json(200, JSONObject().put("v", 1).put("tripsWaiting", store.waiting).put("fingerprint", ServerCert.fingerprintShort()))
@@ -103,13 +105,25 @@ class LanServer(
         }
     }
 
+    private fun folderFile(name: String, fileName: String, req: Http.Request): Http.Response {
+        val meta = store.get(name) ?: return Http.json(404, JSONObject().put("error", "no such trip"))
+        val entry = meta.files?.firstOrNull { it.name == fileName } ?: return Http.json(404, JSONObject().put("error", "no such file"))
+        val f = store.fileIn(name, fileName) ?: return Http.json(404, JSONObject().put("error", "file missing"))
+        return serve(f, entry.sha256, req)
+    }
+
     private fun file(name: String, req: Http.Request): Http.Response {
         val meta = store.get(name) ?: return Http.json(404, JSONObject().put("error", "no such trip"))
+        if (meta.isFolder) return Http.json(409, JSONObject().put("error", "folder trip: fetch /files/<name>").put("files", JSONArray().also { a -> meta.files?.forEach { a.put(it.name) } }))
         val f = store.file(name) ?: return Http.json(404, JSONObject().put("error", "file missing"))
+        return serve(f, meta.sha256, req)
+    }
+
+    private fun serve(f: File, sha256: String, req: Http.Request): Http.Response {
         val range = Regex("^bytes=(\\d+)-(\\d*)$").find(req.headers["range"] ?: "")
         val start = range?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         if (start >= f.length()) return Http.Response(416, mapOf("Content-Range" to "bytes */${f.length()}"), ByteArray(0))
-        val headers = mutableMapOf("Content-Type" to "application/gzip", "ETag" to "\"${meta.sha256}\"", "Accept-Ranges" to "bytes")
+        val headers = mutableMapOf("Content-Type" to (if (f.name.endsWith(".json")) "application/json" else "application/gzip"), "ETag" to "\"$sha256\"", "Accept-Ranges" to "bytes")
         if (range != null) headers["Content-Range"] = "bytes $start-${f.length() - 1}/${f.length()}"
         return Http.Response(if (range != null) 206 else 200, headers, null, f, start)
     }

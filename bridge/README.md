@@ -20,6 +20,28 @@ gzipped file in binary chunks, answered by `trip.ack` once the hash has been che
 pulled first). Tick **Also copy new trips to Downloads/OBD Drive** to get a public copy for a USB cable or a file
 manager (Android 10+). Nothing leaves the phone from here except to a computer you pair (below).
 
+## Native recording (data logging v2, phase 1)
+
+While OBD Drive is connected through the bridge, the bridge records the trip itself, in parallel with the web app's
+own file: raw ELM327 traffic (`elm`: command, reply, error token, send and reply times), GPS fixes from the phone
+(`fix`, 1 Hz, with accuracy fields), motion at the accelerometer rate (`imu`, 100 Hz target, binary blocks with
+gyroscope and rotation vector), barometer (`baro`, 10 Hz), battery/thermal/screen state (`device`, every 10 s), a
+`sensor_meta` row, `utc` wall-clock marks, and every row the web app produces (`web`, with the web's own `t`/`m`).
+Every row carries `ns` = `elapsedRealtimeNanos`, the clock Android stamps sensor and location events with; a
+`clock.ping`/`clock.pong` exchange every 10 s on the `/rec` socket yields `sync` rows so `tools/ingest.py` can place
+the web rows on the same clock.
+
+Layout: `files/trips/<trip-id>/manifest.json`, `seg-NNNN.jsonl.gz` + `seg-NNNN.imu.bin.gz` (5-minute segments,
+fsynced every 5 s while open, gzipped and hashed when sealed), `end.json` (per-stream expected vs actual counts,
+longest gap, a 0–100 quality score). A `.part` left by a crash is sealed on the next start with `recovered: true`.
+The trip starts and ends with the web app's trip (`trip.begin` / `trip.end` on `/rec`, including engine-restart
+splits) or when the web app disappears. Folders are listed with their files in the sync index and fetched file by
+file by `tools/pull_trips.py`; `python3 tools/ingest.py logs/trips/<trip-id>` turns a folder into one table per
+stream (Parquet with pyarrow, else CSV) and decodes the binary motion blocks.
+
+GPS recording needs the Location permission (the bridge's foreground service then also carries the `location` type);
+without it the trip still records everything else and `sensor_meta` says `location: denied`.
+
 ## Sync to a computer (home Wi-Fi, no cloud)
 
 During a **sync window** the app runs a small HTTPS server on port 8766, bound to the Wi-Fi address only (never

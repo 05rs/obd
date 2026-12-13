@@ -22,6 +22,9 @@ import org.java_websocket.WebSocket
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
 import org.json.JSONObject
+import dev.obddrive.bridge.rec.ElmTap
+import dev.obddrive.bridge.rec.SensorStreams
+import dev.obddrive.bridge.rec.TripRecorder
 
 /**
  * Foreground service: opens the paired ELM327 over Bluetooth Classic (SPP record first, RFCOMM channel 1 as the
@@ -35,6 +38,7 @@ class BridgeService : Service() {
         private const val CHANNEL_ID = "bridge"
         private const val NOTIFICATION_ID = 1
         private const val RECONNECT_MS = 5000L
+        private const val PING_MS = 10_000L
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val ALLOWED_ORIGINS = listOf("https://05rs.github.io", "http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost")
 
@@ -49,6 +53,9 @@ class BridgeService : Service() {
     private var worker: Thread? = null
     private var speaker: Speaker? = null
     private val tripStore by lazy { TripStore(this) }
+    private val recorder by lazy { TripRecorder(this, tripStore, BuildConfig.VERSION_NAME).also { r -> r.onStatus = { s -> publish(s) } } }
+    private val elmTap by lazy { ElmTap(recorder) }
+    private var streams: SensorStreams? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +68,7 @@ class BridgeService : Service() {
         if (speaker == null) speaker = Speaker(this) { s -> publish(s) }
         if (!running) {
             running = true
+            thread(name = "obd-rec-recover") { runCatching { recorder.recoverPartials() } }
             worker = thread(name = "obd-bridge") { loop(mac) }
         }
         return START_STICKY
@@ -115,12 +123,27 @@ class BridgeService : Service() {
             val n = input.read(buf)
             if (n < 0) throw IOException("adapter closed the link")
             val chunk = buf.copyOf(n)
+            if (recorder.active) elmTap.rx(chunk)
             server?.broadcast(chunk)
         }
     }
 
     private fun writeToAdapter(bytes: ByteArray) {
+        if (recorder.active) elmTap.tx(bytes)
         try { socket?.outputStream?.apply { write(bytes); flush() } } catch (e: IOException) { closeBluetooth() }
+    }
+
+    // ---- bridge-side trip recording (data logging v2, phase 1) -------------------------------------------------
+    private fun recBegin(msg: JSONObject) {
+        val name = recorder.begin(msg.optJSONObject("hdr"), if (msg.has("perf")) msg.optDouble("perf") else null)
+        streams?.stop()
+        streams = SensorStreams(this, recorder).also { it.start() }
+        server?.sendRec(JSONObject().put("type", "trip.ack").put("id", name).put("ns", TripRecorder.ns()).toString())
+    }
+
+    private fun recEnd(summary: JSONObject?, reason: String) {
+        streams?.stop(); streams = null
+        if (recorder.active) recorder.end(summary, reason)
     }
 
     /** Accepts {"speak":"text"}; anything else is ignored. */
@@ -139,6 +162,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         running = false
+        recEnd(null, "bridge stopped")
         speaker?.shutdown(); speaker = null
         closeBluetooth()
         try { server?.stop(500) } catch (_: Exception) {}
@@ -155,8 +179,17 @@ class BridgeService : Service() {
     inner class Server(addr: InetSocketAddress) : WebSocketServer(addr) {
         private val ttsClients = java.util.Collections.synchronizedSet(mutableSetOf<WebSocket>())
         private val tripClients = java.util.Collections.synchronizedMap(mutableMapOf<WebSocket, TripStore.Upload?>())
+        private val recClients = java.util.Collections.synchronizedSet(mutableSetOf<WebSocket>())
+        private val pinger = android.os.Handler(android.os.Looper.getMainLooper())
+        private val ping = object : Runnable { override fun run() {
+            if (recClients.isEmpty()) return
+            sendRec(JSONObject().put("type", "clock.ping").put("ns", TripRecorder.ns()).toString())
+            pinger.postDelayed(this, PING_MS)
+        } }
         private fun isTts(conn: WebSocket) = ttsClients.contains(conn)
         private fun isTrips(conn: WebSocket) = tripClients.containsKey(conn)
+        private fun isRec(conn: WebSocket) = recClients.contains(conn)
+        fun sendRec(text: String) { synchronized(recClients) { recClients.filter { it.isOpen }.forEach { runCatching { it.send(text) } } } }
         /** Browsers always send Origin: only the OBD Drive site and local development pages may use the bridge. */
         private fun originAllowed(handshake: ClientHandshake): Boolean {
             val origin = handshake.getFieldValue("Origin")
@@ -167,20 +200,37 @@ class BridgeService : Service() {
             val path = handshake.resourceDescriptor
             if (path.startsWith("/tts")) { ttsClients.add(conn); return }
             if (path.startsWith("/trips")) { tripClients[conn] = null; return }
+            if (path.startsWith("/rec")) { recClients.add(conn); pinger.removeCallbacks(ping); pinger.post(ping); return }
             publish("Web app connected · adapter ${if (socket != null) "up" else "down"}")
         }
         override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {
             if (ttsClients.remove(conn)) return
             if (isTrips(conn)) { tripClients.remove(conn)?.abort(); return }
+            if (recClients.remove(conn)) { if (recClients.isEmpty()) recEnd(null, "web gone"); return }
             publish("Web app disconnected · bridge on port $PORT")
             maybeOpenSync()
         }
         override fun onMessage(conn: WebSocket, message: String) {
             if (isTts(conn)) { speakJson(message); conn.send("{\"ok\":true}"); return }
             if (isTrips(conn)) { tripText(conn, message); return }
+            if (isRec(conn)) { recText(message); return }
             writeToAdapter(message.toByteArray(Charsets.ISO_8859_1))
         }
-        override fun broadcast(data: ByteArray) { synchronized(connections) { connections.filter { !isTts(it) && !isTrips(it) && it.isOpen }.forEach { it.send(data) } } }
+        override fun broadcast(data: ByteArray) { synchronized(connections) { connections.filter { !isTts(it) && !isTrips(it) && !isRec(it) && it.isOpen }.forEach { it.send(data) } } }
+
+        /** /rec messages from the web app: trip.begin {hdr, perf}, web.row {row}, clock.pong {ns, perf}, trip.end {summary}. */
+        private fun recText(message: String) {
+            val m = runCatching { JSONObject(message) }.getOrNull() ?: return
+            when (m.optString("type")) {
+                "trip.begin" -> recBegin(m)
+                "trip.end" -> recEnd(m.optJSONObject("summary"), m.optString("reason").ifEmpty { "web end" })
+                "web.row" -> m.optJSONObject("row")?.let { row -> recorder.row("web", row) }
+                "clock.pong" -> {
+                    val sent = m.optLong("ns"); val now = TripRecorder.ns()
+                    recorder.row("sync", JSONObject().put("ns", sent).put("rx_ns", now).put("perf", m.optDouble("perf")).put("rtt_ns", now - sent))
+                }
+            }
+        }
         override fun onMessage(conn: WebSocket, message: ByteBuffer) {
             val b = ByteArray(message.remaining()); message.get(b)
             if (isTrips(conn)) { tripBytes(conn, b); return }
@@ -236,7 +286,8 @@ class BridgeService : Service() {
     }
 
     private fun startInForeground(text: String) {
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, build(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, build(text), type)
         else startForeground(NOTIFICATION_ID, build(text))
     }
 

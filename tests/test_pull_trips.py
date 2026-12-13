@@ -39,6 +39,9 @@ class FakeBridge:
                 if not self._auth(): return
                 if self.path.startswith("/v1/trips?"): return self._json(200, bridge.index)
                 name = self.path.rsplit("/", 1)[-1]
+                if "/files/" in self.path:
+                    folder = self.path.split("/")[3]
+                    name = f"{folder}/{name}"
                 body = bridge.files.get(name)
                 if body is None: return self._json(404, {"error": "no"})
                 start = 0
@@ -67,6 +70,12 @@ class FakeBridge:
         self.port = self.httpd.server_address[1]
         self.fp = pt.fingerprint(_der(cert))
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def add_folder(self, name: str, files: dict[str, bytes]):
+        for fn, b in files.items():
+            self.files[f"{name}/{fn}"] = b
+        self.index.append({"name": name, "bytes": sum(len(b) for b in files.values()), "sha256": hashlib.sha256(files["manifest.json"]).hexdigest(), "start": 1, "end": 2, "km": None,
+                           "receivedAt": 50, "pulledAt": None, "files": [{"name": fn, "bytes": len(b), "sha256": hashlib.sha256(b).hexdigest()} for fn, b in files.items()]})
 
     def close(self): self.httpd.shutdown()
 
@@ -139,3 +148,17 @@ def test_resume_partial_download_and_not_found(tmp_path, bridge):
     assert e.value.code == pt.EXIT_NOT_FOUND
     assert pt.main(["--host", "127.0.0.1", "--port", "1"], config_path=cfg) == pt.EXIT_NOT_FOUND
     assert pt.main(["--host", "127.0.0.1"], config_path=tmp_path / "missing.json") == pt.EXIT_AUTH
+
+
+def test_folder_trip_is_fetched_file_by_file_and_acked_with_the_manifest_hash(tmp_path, bridge):
+    cfg = tmp_path / "pairing.json"
+    pt.save_config({"host": "127.0.0.1", "port": bridge.port, "fingerprint": bridge.fp, "token": TOKEN}, cfg)
+    files = {"manifest.json": b'{"schema":3}', "seg-0001.jsonl.gz": gzip.compress(b'{"s":"utc","ns":1}\n'), "seg-0001.imu.bin.gz": gzip.compress(b"\x00" * 10), "end.json": b"{}"}
+    bridge.add_folder("trip-20261213-1000", files)
+    dest = tmp_path / "logs"
+    assert pt.cmd_pull(args(host="127.0.0.1", port=bridge.port, dest=str(dest)), cfg) == 0
+    folder = dest / "trip-20261213-1000"
+    assert sorted(p.name for p in folder.iterdir()) == sorted(files) and (folder / "manifest.json").read_bytes() == files["manifest.json"]
+    assert ("trip-20261213-1000", hashlib.sha256(files["manifest.json"]).hexdigest()) in bridge.acks
+    assert not (dest / ".partial" / "trip-20261213-1000").exists()
+    assert pt.cmd_pull(args(host="127.0.0.1", port=bridge.port, dest=str(dest)), cfg) == pt.EXIT_NOTHING

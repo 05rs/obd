@@ -14,8 +14,8 @@ const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
 
 export class Recorder {
-  constructor({ store, clock = defaultClock, gps = true, flushMs = DEFAULT_FLUSH_MS, onIndex = null }) {
-    this.store = store; this.clock = clock; this.gps = gps; this.flushMs = flushMs; this.onIndex = onIndex;
+  constructor({ store, clock = defaultClock, gps = true, flushMs = DEFAULT_FLUSH_MS, onIndex = null, onRow = null }) {
+    this.store = store; this.clock = clock; this.gps = gps; this.flushMs = flushMs; this.onIndex = onIndex; this.onRow = onRow;
     this.id = null; this.index = null; this.info = null; this.knownNames = new Set();
     this._pending = Promise.resolve();
   }
@@ -130,6 +130,8 @@ export class Recorder {
     if (!row) return;
     const line = JSON.stringify(row) + "\n";
     this.buf.push(line); this.rows += 1; this.bytes += line.length;
+    if (row.k === "hdr") this.onHdr?.(row);
+    this.onRow?.(row);
   }
 
   /** Queue the buffered text as the next chunk, followed by the index record. */

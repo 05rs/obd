@@ -94,8 +94,9 @@ Settings → Trips… lists trips with Share (Android share sheet: Drive, Gmail,
 Share new. Tap a trip to label its alerts. Storage is capped (200 MB by default, oldest trips evicted). About 1.5 MB per
 hour before compression, 250 KB after.
 
-When the car connection runs through the OBD Bridge app, each finished trip is also handed to the bridge over a
-separate local socket (`/trips`), and `python3 tools/pull_trips.py` on a paired computer fetches new trips over home
+When the car connection runs through the OBD Bridge app, the bridge also records the trip natively (raw adapter traffic,
+GPS, 100 Hz motion, barometer, phone state; see `bridge/README.md` → Native recording) with this app's rows mirrored
+into it over `/rec`; each finished web trip is still handed to the bridge over `/trips`, and `python3 tools/pull_trips.py` on a paired computer fetches new trips over home
 Wi-Fi during a sync window (see `bridge/README.md`). Either way the files end up in `logs/trips/` (git-ignored: they
 hold the VIN and the GPS track), and then:
 

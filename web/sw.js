@@ -7,7 +7,7 @@ const SHELL = ["./", "index.html", "css/app.css", "manifest.webmanifest", "icons
     "alerts", "tiles", "tile-map", "tile-updaters", "speed-cluster", "spark", "format", "sensors-sheet"].map((m) => `js/${m}.js`),
   ...["geo", "hazards", "curves", "limits", "drive-alerts", "matcher", "gps", "fake-drive", "speech", "pack", "map", "drive-view",
     "providers/osm", "providers/weather", "providers/tomtom", "providers/tolls"].map((m) => `js/drive/${m}.js`),
-  ...["rows", "recorder", "trip-store", "export", "trips-sheet", "motion", "replay", "slice", "bridge-trips"].map((m) => `js/log/${m}.js`),
+  ...["rows", "recorder", "trip-store", "export", "trips-sheet", "motion", "replay", "slice", "bridge-trips", "bridge-rec"].map((m) => `js/log/${m}.js`),
   "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "js/version.js", "js/bridge-transport.js", "js/big-view.js", "js/fuelcal.js", "js/analysis.js", "js/db.js", "js/mode06.js"];
 const isTile = (url) => url.hostname === "tiles.openfreemap.org";
 

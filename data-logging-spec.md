@@ -1,5 +1,11 @@
 # Data logging v2: record everything, raw first, robust to crashes
 
+> Status (2026-12-13): phase 1 implemented — bridge recorder with `elm`, `fix`, `imu`, `baro`, `device`, `sync`,
+> `utc`, `sensor_meta` and mirrored web rows; segment files with recovery; folder transfer in `tools/pull_trips.py`;
+> `tools/ingest.py`. Decoded `pid` rows are not duplicated in Kotlin: the web app's `v` rows (mirrored as `web` rows)
+> carry the decoded values, and `elm` rows allow re-decoding. GPS uses `LocationManager`, not Fused Location, to keep
+> the bridge free of Play Services. Phases 2–4 are not started.
+
 ## Context
 
 The trip recorder plan (schema v1/v2) logs from the web app into IndexedDB. That is enough for OBD tuning, but not

@@ -10,16 +10,24 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** One stored trip file and what we know about it. `pulledAt` is set once a paired computer has fetched and acknowledged it. */
+data class TripFile(val name: String, val bytes: Long, val sha256: String)
+
+/** A stored trip: a single `.jsonl.gz` from the web app, or (files != null) a folder recorded by the bridge. */
 data class TripMeta(
     val name: String, val bytes: Long, val sha256: String, val start: Long?, val end: Long?, val km: Double?,
-    val receivedAt: Long, val pulledAt: Long?,
+    val receivedAt: Long, val pulledAt: Long?, val files: List<TripFile>? = null,
 ) {
+    val isFolder: Boolean get() = files != null
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("bytes", bytes).put("sha256", sha256)
         .put("start", start ?: JSONObject.NULL).put("end", end ?: JSONObject.NULL).put("km", km ?: JSONObject.NULL)
         .put("receivedAt", receivedAt).put("pulledAt", pulledAt ?: JSONObject.NULL)
+        .put("files", files?.let { fs -> JSONArray().also { a -> fs.forEach { f -> a.put(JSONObject().put("name", f.name).put("bytes", f.bytes).put("sha256", f.sha256)) } } } ?: JSONObject.NULL)
 
     companion object {
         fun from(o: JSONObject): TripMeta = TripMeta(
@@ -27,6 +35,7 @@ data class TripMeta(
             start = if (o.isNull("start")) null else o.getLong("start"), end = if (o.isNull("end")) null else o.getLong("end"),
             km = if (o.isNull("km")) null else o.getDouble("km"), receivedAt = o.getLong("receivedAt"),
             pulledAt = if (o.isNull("pulledAt")) null else o.getLong("pulledAt"),
+            files = o.optJSONArray("files")?.let { a -> List(a.length()) { i -> a.getJSONObject(i).let { TripFile(it.getString("name"), it.getLong("bytes"), it.getString("sha256")) } } },
         )
     }
 }
@@ -38,6 +47,15 @@ data class TripMeta(
 class TripStore(private val context: Context) {
     companion object {
         val NAME_RE = Regex("^trip-\\d{8}-\\d{4}(-\\d+)?\\.jsonl\\.gz$")
+        val FOLDER_RE = Regex("^trip-\\d{8}-\\d{4}(-\\d+)?$")
+        val FILE_RE = Regex("^(manifest\\.json|end\\.json|seg-\\d{4}\\.(jsonl|imu\\.bin)\\.gz)$")
+        /** Same rule as the web app: trip-YYYYMMDD-HHMM in local time. */
+        fun tripName(wallMs: Long): String = "trip-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(wallMs))
+        fun sha256(f: File): String {
+            val d = MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { input -> val b = ByteArray(1 shl 16); while (true) { val n = input.read(b); if (n < 0) break; d.update(b, 0, n) } }
+            return d.digest().joinToString("") { "%02x".format(it) }
+        }
         const val MAX_TOTAL_BYTES = 500L * 1024 * 1024
         const val MAX_TRIP_BYTES = 64L * 1024 * 1024
         const val PULLED_KEEP_MS = 30L * 24 * 3600 * 1000
@@ -53,7 +71,7 @@ class TripStore(private val context: Context) {
     fun list(): List<TripMeta> = runCatching {
         if (!indexFile.exists()) return emptyList()
         val arr = JSONArray(indexFile.readText())
-        List(arr.length()) { TripMeta.from(arr.getJSONObject(it)) }.filter { File(dir, it.name).exists() }
+        List(arr.length()) { TripMeta.from(arr.getJSONObject(it)) }.filter { File(dir, it.name).exists() }   // folders and files alike
     }.getOrDefault(emptyList())
 
     @Synchronized
@@ -63,7 +81,26 @@ class TripStore(private val context: Context) {
         tmp.renameTo(indexFile)
     }
 
-    fun file(name: String): File? = if (NAME_RE.matches(name)) File(dir, name).takeIf { it.exists() } else null
+    fun file(name: String): File? = if (NAME_RE.matches(name)) File(dir, name).takeIf { it.isFile } else null
+    /** A file inside a bridge-recorded trip folder. */
+    fun fileIn(name: String, fileName: String): File? =
+        if (FOLDER_RE.matches(name) && FILE_RE.matches(fileName)) File(File(dir, name), fileName).takeIf { it.isFile } else null
+
+    /** Register (or refresh) a trip folder written by TripRecorder; the manifest's hash is the trip's identity. */
+    @Synchronized
+    fun addFolder(folder: File, manifest: JSONObject) {
+        if (!FOLDER_RE.matches(folder.name)) return
+        val files = (folder.listFiles { f -> f.isFile && FILE_RE.matches(f.name) } ?: emptyArray()).sortedBy { it.name }.map { TripFile(it.name, it.length(), sha256(it)) }
+        val manifestSha = files.firstOrNull { it.name == "manifest.json" }?.sha256 ?: return
+        val hdr = manifest.optJSONObject("web_hdr")
+        val meta = TripMeta(
+            name = folder.name, bytes = files.sumOf { it.bytes }, sha256 = manifestSha,
+            start = manifest.optLong("started_utc_ms").takeIf { it > 0 }, end = manifest.optLong("ended_utc_ms").takeIf { it > 0 },
+            km = null, receivedAt = System.currentTimeMillis(), pulledAt = null, files = files,
+        )
+        save(list().filter { it.name != folder.name } + meta)
+        if (hdr != null) retention()
+    }
     fun get(name: String): TripMeta? = list().firstOrNull { it.name == name }
     val waiting: Int get() = list().count { it.pulledAt == null }
     val totalBytes: Long get() = list().sumOf { it.bytes }
@@ -132,13 +169,13 @@ class TripStore(private val context: Context) {
         val now = System.currentTimeMillis()
         var l = list()
         val expired = l.filter { it.pulledAt != null && now - (it.pulledAt ?: now) > PULLED_KEEP_MS }
-        expired.forEach { File(dir, it.name).delete() }
+        expired.forEach { File(dir, it.name).deleteRecursively() }
         l = l - expired.toSet()
         var total = l.sumOf { it.bytes }
         var droppedUnpulled = 0
         for (t in l.sortedWith(compareBy<TripMeta> { it.pulledAt == null }.thenBy { it.receivedAt })) {
             if (total <= MAX_TOTAL_BYTES) break
-            File(dir, t.name).delete(); total -= t.bytes; l = l - t
+            File(dir, t.name).deleteRecursively(); total -= t.bytes; l = l - t
             if (t.pulledAt == null) droppedUnpulled++
         }
         save(l)
