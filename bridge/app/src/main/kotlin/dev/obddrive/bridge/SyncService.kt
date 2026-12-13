@@ -77,7 +77,7 @@ class SyncService : Service() {
         val wantPair = intent?.getBooleanExtra(EXTRA_PAIR, false) == true
         // Key generation (first use) and the TLS setup can take seconds: never on the main thread.
         thread(name = "obd-sync-open") {
-            val pairText = if (wantPair) runCatching { pairing.open().let { "Pairing code ${it.code} (2 min)\nCertificate ${ServerCert.fingerprint()}" } }
+            val pairText = if (wantPair) runCatching { pairing.open().let { "Pairing code ${it.code} (2 min)\nCertificate ${ServerCert.fingerprint(this)}" } }
                 .getOrElse { "Pairing unavailable: ${it.message}" } else null
             val ok = running || open()
             handler.post {
@@ -93,7 +93,7 @@ class SyncService : Service() {
         val addr = Wifi.address(this)
         if (addr == null) { failed = true; publish("Sync needs Wi-Fi: not listening"); return false }
         return try {
-            val s = LanServer(store, pairing, addr) { e -> handler.post { onEvent(e) } }
+            val s = LanServer(this, store, pairing, addr) { e -> handler.post { onEvent(e) } }
             s.start()
             server = s
             running = true
@@ -132,9 +132,9 @@ class SyncService : Service() {
             serviceName = "OBD Bridge"
             serviceType = "_obddrive._tcp."
             port = LanServer.PORT
-            setAttribute("id", ServerCert.fingerprintShort())
+            setAttribute("id", ServerCert.fingerprintShort(this@SyncService))
             setAttribute("v", "1")
-            setAttribute("fp", ServerCert.fingerprintShort())
+            setAttribute("fp", ServerCert.fingerprintShort(this@SyncService))
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(i: NsdServiceInfo) {}

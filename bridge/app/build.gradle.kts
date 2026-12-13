@@ -22,5 +22,6 @@ android {
 dependencies {
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")   // self-signed certificate for the sync server
     implementation("org.slf4j:slf4j-nop:2.0.13")
 }

@@ -29,6 +29,7 @@ sealed interface LanEvent {
  * Read-only apart from `ack` (marks a trip as fetched) and `pair` (redeems a pairing code). Ten bad tokens close the window.
  */
 class LanServer(
+    private val ctx: android.content.Context,
     private val store: TripStore,
     private val pairing: Pairing,
     private val bindAddr: InetAddress,
@@ -49,9 +50,7 @@ class LanServer(
     private val slots = Semaphore(MAX_CONNECTIONS)
 
     fun start() {
-        val s = ServerCert.sslContext().serverSocketFactory.createServerSocket() as SSLServerSocket
-        // TLS 1.2 signs with PKCS#1, which keystore-backed keys support; TLS 1.3 needs RSA-PSS through the same delegation.
-        s.enabledProtocols = s.supportedProtocols.filter { it == "TLSv1.2" }.toTypedArray().ifEmpty { s.enabledProtocols }
+        val s = ServerCert.sslContext(ctx).serverSocketFactory.createServerSocket() as SSLServerSocket
         s.reuseAddress = true
         s.bind(InetSocketAddress(bindAddr, PORT), 8)
         server = s
@@ -97,7 +96,7 @@ class LanServer(
         if (inFolder != null && req.method == "GET") return folderFile(inFolder.groupValues[1], inFolder.groupValues[2], req)
         val tripName = Regex("^/v1/trips/([^/]+)(/ack)?$").find(path)
         return when {
-            req.method == "GET" && path == "/v1/health" -> Http.json(200, JSONObject().put("v", 1).put("tripsWaiting", store.waiting).put("fingerprint", ServerCert.fingerprintShort()))
+            req.method == "GET" && path == "/v1/health" -> Http.json(200, JSONObject().put("v", 1).put("tripsWaiting", store.waiting).put("fingerprint", ServerCert.fingerprintShort(ctx)))
             req.method == "GET" && path == "/v1/trips" -> {
                 val since = req.query["since"]?.toLongOrNull() ?: 0L
                 Http.json(200, JSONArray().also { arr -> store.list().filter { it.receivedAt > since }.forEach { arr.put(it.toJson()) } })
@@ -140,7 +139,7 @@ class LanServer(
         val token = pairing.redeem(body.optString("code"), body.optString("name"))
             ?: return Http.json(403, JSONObject().put("error", "wrong or expired code"))
         onEvent(LanEvent.Paired(body.optString("name")))
-        return Http.json(200, JSONObject().put("token", token).put("fingerprint", ServerCert.fingerprint()))
+        return Http.json(200, JSONObject().put("token", token).put("fingerprint", ServerCert.fingerprint(ctx)))
     }
 }
 
