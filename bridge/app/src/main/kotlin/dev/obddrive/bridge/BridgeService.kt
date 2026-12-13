@@ -39,6 +39,7 @@ class BridgeService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val RECONNECT_MS = 5000L
         private const val PING_MS = 10_000L
+        private const val WEB_GONE_GRACE_MS = 30_000L   // a dropped /rec socket may come back with resumed=true
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val ALLOWED_ORIGINS = listOf("https://05rs.github.io", "http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost")
 
@@ -154,6 +155,7 @@ class BridgeService : Service() {
         if (recorder.active) recorder.end(summary, reason, joinMs)
     }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val webGone = Runnable { recEnd(null, "web gone") }
 
     /** Accepts {"speak":"text"}; anything else is ignored. */
     private fun speakJson(message: String) {
@@ -209,13 +211,13 @@ class BridgeService : Service() {
             val path = handshake.resourceDescriptor
             if (path.startsWith("/tts")) { ttsClients.add(conn); return }
             if (path.startsWith("/trips")) { tripClients[conn] = null; return }
-            if (path.startsWith("/rec")) { recClients.add(conn); pinger.removeCallbacks(ping); pinger.post(ping); return }
+            if (path.startsWith("/rec")) { handler.removeCallbacks(webGone); recClients.add(conn); pinger.removeCallbacks(ping); pinger.post(ping); return }
             publish("Web app connected · adapter ${if (socket != null) "up" else "down"}")
         }
         override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {
             if (ttsClients.remove(conn)) return
             if (isTrips(conn)) { tripClients.remove(conn)?.abort(); return }
-            if (recClients.remove(conn)) { if (recClients.isEmpty()) recEnd(null, "web gone"); return }
+            if (recClients.remove(conn)) { if (recClients.isEmpty() && recorder.active) handler.postDelayed(webGone, WEB_GONE_GRACE_MS); return }
             publish("Web app disconnected · bridge on port $PORT")
             maybeOpenSync()
         }
@@ -232,7 +234,7 @@ class BridgeService : Service() {
             val m = runCatching { JSONObject(message) }.getOrNull() ?: return
             when (m.optString("type")) {
                 "trip.begin" -> recBegin(m)
-                "trip.end" -> recEnd(m.optJSONObject("summary"), m.optString("reason").ifEmpty { "web end" })
+                "trip.end" -> { handler.removeCallbacks(webGone); recEnd(m.optJSONObject("summary"), m.optString("reason").ifEmpty { "web end" }) }
                 "web.row" -> m.optJSONObject("row")?.let { row -> recorder.row("web", row) }
                 "clock.pong" -> {
                     val sent = m.optLong("ns"); val now = TripRecorder.ns()
