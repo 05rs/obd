@@ -89,7 +89,7 @@ class BridgeService : Service() {
             ?: throw IOException("Bluetooth not available")
         if (!adapter.isEnabled) throw IOException("Bluetooth is off")
         val device = adapter.getRemoteDevice(mac)
-        adapter.cancelDiscovery()
+        // No cancelDiscovery(): it needs BLUETOOTH_SCAN on Android 12+, and we never start discovery.
         try {
             val s = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
             s.connect()
