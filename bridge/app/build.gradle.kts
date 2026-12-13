@@ -10,8 +10,8 @@ android {
         applicationId = "dev.obddrive.bridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -20,5 +20,6 @@ android {
 
 dependencies {
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("org.slf4j:slf4j-nop:2.0.13")
 }
