@@ -1,5 +1,5 @@
 // Cache-first app shell so the installed app opens with no network (in the car).
-const VERSION = "obd-drive-v3";
+const VERSION = "obd-drive-v4";
 const TILES = "obd-drive-tiles-v1", TILE_LIMIT = 4000;
 const SHELL = ["./", "index.html", "css/app.css", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
   "fonts/barlow-semi-condensed-400.woff2", "fonts/barlow-semi-condensed-600.woff2",

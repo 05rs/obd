@@ -71,7 +71,9 @@ the batch size that worked; Debug lists the last raw command/reply pairs.
 ## Troubleshooting
 
 - **"Web Serial is not available"**: not Chrome, Chrome older than 138, or the page is not served over HTTPS.
-- **Port picker empty**: the adapter is not paired in Android Bluetooth settings.
+- **Port picker says "No compatible devices found"**: (1) another app (Car Scanner) is still connected to the adapter —
+  disconnect it and force-stop it; (2) Chrome lacks the **Nearby devices** permission — Android Settings → Apps → Chrome →
+  Permissions → Nearby devices → Allow; (3) the adapter is not paired in Android Bluetooth settings, or is unpowered.
 - **"Adapter answered but the car did not"**: ignition off, or the ECU is still waking up. Tap Connect again.
 - **Connect fails or everything reads "–"**: another app holds the adapter, or the adapter has a stale link.
   Unplug it from the OBD port for 5 s, plug it back in, tap Connect.

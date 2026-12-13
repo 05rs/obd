@@ -96,10 +96,9 @@ export class WebSerialTransport {
   constructor(port) { this.port = port; this._cb = null; this._reader = null; this._writer = null; this._alive = false; }
   static supported() { return typeof navigator !== "undefined" && "serial" in navigator; }
   static async request() {
-    const port = await navigator.serial.requestPort({
-      filters: [{ bluetoothServiceClassId: SPP_UUID }],
-      allowedBluetoothServiceClassIds: [SPP_UUID],
-    });
+    // No `filters`: many ELM327 clones do not advertise a proper SPP service record, and a filtered picker then shows
+    // "No compatible devices found". Listing all paired serial devices lets the user pick "OBDII" by name.
+    const port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP_UUID] });
     return new WebSerialTransport(port);
   }
   static async remembered() {
