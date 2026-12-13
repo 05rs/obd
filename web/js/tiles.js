@@ -6,7 +6,8 @@ const clampPct = (x) => Math.max(0, Math.min(100, x));
 export class Tile {
   /** spec: {key, label, unit, derived?, digits?, bar?: {kind, lo, hi, centre?, marker?}} — bar numbers may be functions of settings. */
   constructor(spec, settings) {
-    this.spec = spec;
+    this.spec = { ...spec, unit: typeof spec.unit === "function" ? spec.unit(settings) : spec.unit };
+    spec = this.spec;
     this.bar = resolveBar(spec.bar, settings);
     this.el = document.createElement("div");
     this.el.className = "tile stale";

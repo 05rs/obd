@@ -19,13 +19,14 @@ Later launches: open the app, tap Connect (Chrome remembers the port, so the pic
 One fixed screen, no scrolling, laid out for the phone in landscape. Values marked ◇ are calculated from other
 sensors (the footer legend says so); this car has no MAF, torque or oil-temperature PIDs.
 
-**Speed cluster (left):** speed, estimated gear ◇ (learned from the rpm/speed ratio while cruising, shows "–" until
-three gears have been seen), a segmented tachometer with the redline hatched, throttle and pedal bars, acceleration ◇ in g,
+**Speed cluster (left):** speed, estimated gear ◇ (rpm ÷ km/h matched against a per-gear table: seeded for the Figo 1.2,
+set exactly from Settings → Gears by tapping "Set" once in each gear; "–" means clutch in, neutral or no match), a segmented tachometer with the redline hatched, throttle and pedal bars, acceleration ◇ in g,
 and the best 0–100 km/h time this trip ◇.
 
 **Tile grid (right), four columns of five:**
 - *Engine*: coolant (with the trip analysis below: cold start / warm-up rate / thermostat opening / fan cycling / trend),
-  catalyst temperature (oil temperature takes this slot on cars that report it), load, timing, manifold vacuum ◇
+  catalyst temperature (oil temperature takes this slot on cars that report it), load (absolute load, PID 43, when the car
+  reports it: Ford's calculated load hits 100 % at a light pedal), timing, manifold vacuum ◇
   (barometric minus intake pressure; at a warm idle 55 to 70 kPa is normal, under 45 raises a "Low idle vacuum" warning).
 - *Fuel*: economy now ◇, trip average ◇, fuel flow ◇ (with idle flow), tank in litres and %, range ◇ at trip average.
 - *Air and mixture*: intake air (ambient as sub), airflow ◇ (speed-density from intake pressure, rpm, intake temperature,
@@ -62,7 +63,9 @@ Demo: `?mock=1&scenario=drive&gps=1&view=drive` replays a synthetic NH 48 route 
 
 ## Settings
 
-Drive data: Open-Meteo rain on/off, TomTom key, region pack refresh. Tank capacity (L), redline, coolant warning threshold, engine displacement (L) and volumetric efficiency (defaults match a
+Fuel: economy unit (km/L or L/100 km), "cluster shows N km/L → Match" calibration, automatic calibration from the
+fuel-level drop over distance, long-run average used for Range at the start of a trip. Gears: per-gear ratio table with
+Set buttons. Drive data: Open-Meteo rain on/off, TomTom key, region pack refresh. Tank capacity (L), redline, coolant warning threshold, engine displacement (L) and volumetric efficiency (defaults match a
 Ford Figo Aspire 1.2 Ti-VCT: 42 L, 1.2 L, 120 Nm) (for the airflow
 family of estimates), peak torque (fallback power estimate on cars without intake pressure), idle throttle limit, keep
 screen awake. Night panel is remembered from the header button. The Vehicle section shows VIN, adapter, protocol and

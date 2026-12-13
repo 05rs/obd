@@ -1,10 +1,11 @@
 // Saab "Night Panel" relevance rules and SID (single info line) message priority. Pure.
 import { statusFor } from "./settings.js";
+import { loadPct } from "./derive.js";
 
 const LOW_FUEL_LIT_PCT = 25;
 const HOT_INTAKE_C = 50;
 const TRIM_LIT_PCT = 10;
-const LOAD_LIT_PCT = 25;
+const LOAD_LIT_PCT = 30;
 const WEAK_CRANK_V = 9.6;
 export const INSTRUMENTS = ["RPM", "COOLANT_TEMP", "BATTERY", "FUEL", "ENGINE_LOAD", "THROTTLE_POS", "INTAKE_TEMP", "TRIM", "POWER", "TORQUE",
   "COOLANT", "CATALYST", "LOAD", "TIMING", "VACUUM", "ECONOMY", "TRIP_AVG", "FUEL_FLOW", "TANK", "RANGE", "INTAKE", "AIRFLOW",
@@ -18,7 +19,7 @@ const trimOut = (v, pct = TRIM_LIT_PCT) => Math.abs(v.SHORT_FUEL_TRIM_1 ?? 0) > 
 export function litMap(snap, d, s) {
   const v = snap.values;
   if (!s.nightPanel) return Object.freeze(Object.fromEntries(INSTRUMENTS.map((n) => [n, true])));
-  const busy = !d.off && d.idle.kind !== "idle" && (v.ENGINE_LOAD ?? 0) > LOAD_LIT_PCT;
+  const busy = !d.off && d.idle.kind !== "idle" && (loadPct(v) ?? 0) > LOAD_LIT_PCT;
   const coolant = d.warming || bad(statusFor("COOLANT_TEMP", v.COOLANT_TEMP, s)) || Boolean(d.coolant?.attention);
   const battery = d.off || bad(d.charge?.status) || (d.battery?.crankV != null && d.battery.crankV < WEAK_CRANK_V);
   const fuel = v.FUEL_LEVEL != null && (v.FUEL_LEVEL < LOW_FUEL_LIT_PCT || bad(statusFor("FUEL_LEVEL", v.FUEL_LEVEL, s)));
@@ -64,7 +65,7 @@ export function sidMessages(snap, d, s) {
     out.push(`Idle · ${d.idle.steady ? "steady" : `hunting ±${r0(d.idle.spread / 2)}`} ${r0(v.RPM)} rpm${run}`);
   } else {
     const parts = [];
-    if (v.ENGINE_LOAD != null) parts.push(`Load ${r0(v.ENGINE_LOAD)} %`);
+    if (loadPct(v) != null) parts.push(`Load ${r0(loadPct(v))} %`);
     if (d.powerHp != null) parts.push(`${r0(d.powerHp)} hp est`);
     if (v.INTAKE_TEMP != null) parts.push(`IAT ${r0(v.INTAKE_TEMP)} °C`);
     out.push(parts.length ? parts.join(" · ") : "Driving");

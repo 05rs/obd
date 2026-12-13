@@ -12,8 +12,9 @@ import { BigView } from "./big-view.js";
 import { INITIAL_COOLANT, coolantStep, coolantReport } from "./coolant.js";
 import { INITIAL_BATTERY, batteryStep, batteryReport } from "./battery.js";
 import { INITIAL_TRIP, tripStep, tripReport } from "./trip.js";
-import { INITIAL_GEAR, gearStep, gearFor } from "./gear.js";
-import { estimateAirflow, fuelFlowLh, economyL100, powerHp, torqueNm, vacuumKpa } from "./airflow.js";
+import { INITIAL_GEAR, gearStep, captureGear } from "./gear.js";
+import { INITIAL_FUELCAL, fuelCalStep, blendCal } from "./fuelcal.js";
+import { estimateAirflow, fuelFlowLh, economyL100, economyKmpl, powerHp, torqueNm, vacuumKpa } from "./airflow.js";
 import { TILE_UPDATERS, HISTORY_SOURCE, DERIVED_KEYS } from "./tile-updaters.js";
 import { drawSpark } from "./spark.js";
 
@@ -35,7 +36,7 @@ export class Dashboard {
 
   resetTrip() {
     this.coolantState = INITIAL_COOLANT; this.batteryState = INITIAL_BATTERY;
-    this.tripState = INITIAL_TRIP; this.gearState = INITIAL_GEAR;
+    this.tripState = INITIAL_TRIP; this.gearState = INITIAL_GEAR; this.fuelCalState = INITIAL_FUELCAL; this.lastFoldKm = 0;
     this.derivedHistory = {};
     this.lastTrip = null; this.lastTs = null; this.analysis = null; this.vacLowSince = null;
   }
@@ -99,12 +100,49 @@ export class Dashboard {
     const air = airflowBundle(v, s);
     this.tripState = tripStep(this.tripState, { ts, speed: v.SPEED, rpm: v.RPM, fuelFlowLh: air.fuelLh, runTime: v.RUN_TIME });
     const trip = tripReport(this.tripState, ts);
-    this.gearState = gearStep(this.gearState, { rpm: v.RPM, speed: v.SPEED, throttle: v.THROTTLE_POS });
-    const gear = gearFor(this.gearState, v.RPM, v.SPEED);
+    const g = gearStep(this.gearState, s.gearRatios, { rpm: v.RPM, speed: v.SPEED, throttle: v.THROTTLE_POS, ts });
+    this.gearState = g.state;
+    if (g.ratios !== s.gearRatios && ts - (this.lastGearSaveTs ?? 0) > 30_000) { this.lastGearSaveTs = ts; this.onSettings?.({ gearRatios: g.ratios }); }
     const tankL = v.FUEL_LEVEL != null ? (v.FUEL_LEVEL / 100) * s.tankL : null;
-    const rangeKm = tankL != null && trip.tripAvgL100 ? (tankL / trip.tripAvgL100) * 100 : null;
-    this.analysis = { coolant, battery, air, trip, gear, tankL, rangeKm };
+    const { rangeKm, rangeBasis } = this.range(tankL, trip, s);
+    this.foldLongRun(trip, s);
+    this.autoCalibrate(v, trip, s);
+    this.analysis = { coolant, battery, air, trip, gear: g.gear, tankL, rangeKm, rangeBasis };
     return this.analysis;
+  }
+
+  /** Range from the trip's own average once it has 5 km, else from the remembered long-run average. */
+  range(tankL, trip, s) {
+    if (tankL == null) return { rangeKm: null, rangeBasis: null };
+    if (trip.distanceKm >= 5 && trip.tripAvgKmpl) return { rangeKm: tankL * trip.tripAvgKmpl, rangeBasis: "trip" };
+    if (s.longRunKmpl) return { rangeKm: tankL * s.longRunKmpl, rangeBasis: "long-run" };
+    return { rangeKm: null, rangeBasis: null };
+  }
+
+  /** Every 5 km, fold the trip average into the persisted long-run km/L (so Range works from the next start). */
+  foldLongRun(trip, s) {
+    if (!trip.tripAvgKmpl || trip.distanceKm - this.lastFoldKm < 5) return;
+    this.lastFoldKm = trip.distanceKm;
+    const next = s.longRunKmpl == null ? trip.tripAvgKmpl : s.longRunKmpl + 0.2 * (trip.tripAvgKmpl - s.longRunKmpl);
+    this.onSettings?.({ longRunKmpl: Math.round(next * 100) / 100 });
+  }
+
+  /** Fuel-level drop vs estimated litres burned → calibration factor, blended into settings. */
+  autoCalibrate(v, trip, s) {
+    const r = fuelCalStep(this.fuelCalState, { levelPct: v.FUEL_LEVEL, distanceKm: trip.distanceKm, estFuelL: trip.fuelL, tankL: s.tankL });
+    this.fuelCalState = r.state;
+    if (!r.calibration) return;
+    const k = Math.round(blendCal(s.fuelCal, r.calibration.k) * 1000) / 1000;
+    this.onSettings?.({ fuelCal: k, fuelCalNote: `auto · ${r.calibration.measuredL.toFixed(1)} L measured vs ${r.calibration.estimatedL.toFixed(1)} L estimated` });
+  }
+
+  /** Settings button: store the live ratio for gear `index` (0-based). Returns the new table or null when not moving. */
+  captureGear(index) {
+    const v = this.lastCtx?.v; if (!v) return null;
+    const next = captureGear(this.settings.gearRatios, index, v.RPM, v.SPEED);
+    if (next === this.settings.gearRatios) return null;
+    this.onSettings?.({ gearRatios: next });
+    return next;
   }
 
   /** How long idle vacuum has stayed below the (load-aware) threshold; resets when it recovers or we drive off. */
@@ -190,8 +228,8 @@ export class Dashboard {
 
 /** Airflow-based estimates from MAP, intake temperature, rpm and lambda. */
 function airflowBundle(v, s) {
-  const airflowGs = estimateAirflow({ map: v.INTAKE_PRESSURE, iat: v.INTAKE_TEMP, rpm: v.RPM, disp: s.displacementL, ve: s.volumetricEff });
-  const fuelLh = fuelFlowLh(airflowGs, v.COMMANDED_EQUIV_RATIO ?? 1);
+  const airflowGs = estimateAirflow({ map: v.INTAKE_PRESSURE, iat: v.INTAKE_TEMP, rpm: v.RPM, disp: s.displacementL, ve: s.volumetricEff, baro: v.BAROMETRIC_PRESSURE });
+  const fuelLh = fuelFlowLh(airflowGs, v.COMMANDED_EQUIV_RATIO ?? 1, s.fuelCal);
   const hp = powerHp(airflowGs);
-  return { airflowGs, fuelLh, economy: economyL100(fuelLh, v.SPEED), hp, nm: torqueNm(hp, v.RPM), vacuum: vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE) };
+  return { airflowGs, fuelLh, economy: economyL100(fuelLh, v.SPEED), kmpl: economyKmpl(fuelLh, v.SPEED), hp, nm: torqueNm(hp, v.RPM), vacuum: vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE) };
 }

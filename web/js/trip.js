@@ -53,6 +53,7 @@ export function tripReport(st, now) {
     avgSpeedKmh: st.movingMs >= MIN_MOVING_MS ? st.distanceKm / (st.movingMs / 3.6e6) : null,
     idlePct: st.totalMs > 0 ? (st.idleMs / st.totalMs) * 100 : null,
     tripAvgL100: st.distanceKm >= MIN_DIST_FOR_AVG_KM ? (st.fuelL / st.distanceKm) * 100 : null,
+    tripAvgKmpl: st.distanceKm >= MIN_DIST_FOR_AVG_KM && st.fuelL > 0 ? st.distanceKm / st.fuelL : null,
     idleFlowLh: st.idleFlowLh,
     accelG: st.accelG,
     best100s: st.best100s,

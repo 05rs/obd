@@ -1,18 +1,20 @@
 // Grid layout: four columns of five slots. A slot lists candidate tiles; the first one the car supports wins.
 const peakHp = (s) => (s.peakTorqueNm * s.redline / 9549) * 1.341;
+const econUnit = (s) => (s.economyUnit === "kmpl" ? "km/L" : "L/100km");
+const econHi = (s) => (s.economyUnit === "kmpl" ? 30 : 20);
 
 export const COLUMNS = Object.freeze([
   { title: "Engine", slots: [
     [{ key: "COOLANT", label: "Coolant", unit: "°C", digits: 0, bar: { kind: "marker", lo: 40, hi: 130, marker: (s) => s.coolantWarn } }],
     [{ key: "OIL", label: "Oil", unit: "°C", digits: 0, requires: "OIL_TEMP", bar: { kind: "marker", lo: 40, hi: 160, marker: 130 } },
      { key: "CATALYST", label: "Catalyst", unit: "°C", digits: 0, requires: "CATALYST_TEMP_B1S1", bar: { kind: "marker", lo: 0, hi: 1000, marker: 850 } }],
-    [{ key: "LOAD", label: "Load", unit: "%", digits: 0, bar: { kind: "plain", lo: 0, hi: 100 } }],
+    [{ key: "LOAD", label: "Load", unit: "%", digits: 0, bar: { kind: "plain", lo: 0, hi: 100 } }],   // absolute load (PID 43) when the car has it
     [{ key: "TIMING", label: "Timing", unit: "° BTDC", digits: 0, bar: { kind: "centred", lo: -20, hi: 50, centre: 0 } }],
     [{ key: "VACUUM", label: "Vacuum", unit: "kPa", digits: 0, derived: true, bar: { kind: "marker", lo: 0, hi: 100, marker: 55 } }],
   ] },
   { title: "Fuel", slots: [
-    [{ key: "ECONOMY", label: "Economy now", unit: "L/100km", digits: 1, derived: true, bar: { kind: "plain", lo: 0, hi: 20 } }],
-    [{ key: "TRIP_AVG", label: "Trip average", unit: "L/100km", digits: 1, derived: true, bar: { kind: "plain", lo: 0, hi: 20 } }],
+    [{ key: "ECONOMY", label: "Economy now", unit: econUnit, digits: 1, derived: true, bar: { kind: "plain", lo: 0, hi: econHi } }],
+    [{ key: "TRIP_AVG", label: "Trip average", unit: econUnit, digits: 1, derived: true, bar: { kind: "plain", lo: 0, hi: econHi } }],
     [{ key: "FUEL_FLOW", label: "Fuel flow", unit: "L/h", digits: 1, derived: true, bar: { kind: "plain", lo: 0, hi: 30 } }],
     [{ key: "TANK", label: "Tank", unit: "L", digits: 0, bar: { kind: "plain", lo: 0, hi: (s) => s.tankL } }],
     [{ key: "RANGE", label: "Range", unit: "km", digits: 0, derived: true, bar: { kind: "plain", lo: 0, hi: 800 } }],

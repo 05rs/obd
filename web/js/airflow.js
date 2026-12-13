@@ -8,15 +8,25 @@ const W_PER_HP = 745.7;
 const MIN_ECONOMY_KMH = 5;
 const MIN_TORQUE_RPM = 300;
 
+/** Volumetric efficiency falls with manifold vacuum (throttled flow); scaled from the user's wide-open value. */
+export function effectiveVe(ve, map, baro) {
+  if (map == null || !baro) return ve;
+  return ve * Math.max(0.6, Math.min(1.05, 0.55 + 0.5 * (map / baro)));
+}
+
 /** Speed-density mass airflow in g/s: MAP (kPa), intake temp (°C), displacement (L), volumetric efficiency 0–1. */
-export function estimateAirflow({ map, iat, rpm, disp, ve }) {
+export function estimateAirflow({ map, iat, rpm, disp, ve, baro = null }) {
   if (map == null || iat == null || rpm == null || !disp || !ve) return null;
-  const kgPerIntake = (map * 1000 * (disp / 1000)) / (R_AIR * (iat + KELVIN)) * ve;
+  const kgPerIntake = (map * 1000 * (disp / 1000)) / (R_AIR * (iat + KELVIN)) * effectiveVe(ve, map, baro);
   return kgPerIntake * (rpm / 120) * 1000;
 }
 
-export const fuelFlowLh = (airflowGs, lambda = 1) =>
-  airflowGs == null ? null : (airflowGs / (STOICH_AFR * (lambda || 1))) * 3600 / FUEL_DENSITY_G_PER_L;
+/** Fuel flow in L/h; `cal` is the calibration factor that matches the estimate to the car. */
+export const fuelFlowLh = (airflowGs, lambda = 1, cal = 1) =>
+  airflowGs == null ? null : (airflowGs / (STOICH_AFR * (lambda || 1))) * 3600 / FUEL_DENSITY_G_PER_L * (cal || 1);
+
+export const economyKmpl = (flowLh, speedKmh) =>
+  flowLh == null || !flowLh || speedKmh == null || speedKmh < MIN_ECONOMY_KMH ? null : speedKmh / flowLh;
 
 export const economyL100 = (flowLh, speedKmh) =>
   flowLh == null || speedKmh == null || speedKmh < MIN_ECONOMY_KMH ? null : (flowLh / speedKmh) * 100;

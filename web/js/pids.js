@@ -14,7 +14,7 @@ const o2 = (b) => b[0] / 200;
 // [pid, name, label, unit, nbytes, fn, lo, hi, fast]
 const ROWS = [
   ["03", "FUEL_STATUS", "Fuel system", "", 2, (b) => b[0], 0, 32, false],
-  ["04", "ENGINE_LOAD", "Engine load", "%", 1, pct, 0, 100, true],
+  ["04", "ENGINE_LOAD", "Calculated load", "%", 1, pct, 0, 100, false],
   ["05", "COOLANT_TEMP", "Coolant", "°C", 1, temp, -40, 130, false],
   ["06", "SHORT_FUEL_TRIM_1", "Short fuel trim", "%", 1, trim, -25, 25, false],
   ["07", "LONG_FUEL_TRIM_1", "Long fuel trim", "%", 1, trim, -25, 25, false],
@@ -54,7 +54,7 @@ const ROWS = [
   ["3E", "CATALYST_TEMP_B1S2", "Catalyst B1S2", "°C", 2, catTemp, -40, 1200, false],
   ["3F", "CATALYST_TEMP_B2S2", "Catalyst B2S2", "°C", 2, catTemp, -40, 1200, false],
   ["42", "CONTROL_MODULE_VOLTAGE", "Battery", "V", 2, (b) => word(b) / 1000, 8, 16, true],
-  ["43", "ABSOLUTE_LOAD", "Absolute load", "%", 2, (b) => (word(b) * 100) / 255, 0, 100, false],
+  ["43", "ABSOLUTE_LOAD", "Absolute load", "%", 2, (b) => (word(b) * 100) / 255, 0, 100, true],
   ["44", "COMMANDED_EQUIV_RATIO", "Lambda", "λ", 2, (b) => word(b) / 32768, 0.5, 1.5, false],
   ["45", "RELATIVE_THROTTLE_POS", "Relative throttle", "%", 1, pct, 0, 100, false],
   ["46", "AMBIENT_AIR_TEMP", "Ambient", "°C", 1, temp, -40, 60, false],

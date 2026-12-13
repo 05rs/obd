@@ -94,6 +94,14 @@
   <label>Idle throttle limit (%) <input type="number" id="set-idle" min="0" max="50" step="1"></label>
   <label class="check"><input type="checkbox" id="set-keep-awake" checked> Keep screen awake while connected</label>
   <label class="check"><input type="checkbox" id="set-fullscreen" checked> Go fullscreen when connecting (hides the status bar)</label>
+  <h3>Fuel</h3>
+  <label>Economy unit <select id="set-econ-unit"><option value="kmpl">km/L</option><option value="l100">L/100 km</option></select></label>
+  <div class="row"><span>Car's cluster shows</span><input type="number" id="set-cluster-kmpl" min="3" max="40" step="0.1" placeholder="km/L" style="width:90px"><button class="btn" id="fuel-match">Match</button></div>
+  <p class="muted small" id="fuel-cal-note">Fuel, economy and range are estimated from airflow. Enter the car's trip average once to scale them to the car; the app also self-calibrates from the fuel-level drop over distance.</p>
+  <h3>Gears</h3>
+  <div id="gear-rows"></div>
+  <div class="row"><span class="muted small">Tap Set while cruising in that gear (over 15 km/h, steady throttle). Gear shows "–" when the ratio matches no gear (clutch in or neutral).</span></div>
+  <div class="row"><span class="spacer"></span><button class="btn ghost" id="gear-reset">Reset to Figo 1.2 defaults</button></div>
   <h3>Drive data</h3>
   <p class="muted small">The map and road data work without accounts. Each provider below receives your position while it is enabled.</p>
   <label class="check"><input type="checkbox" id="set-weather"> Rain ahead from Open-Meteo (free, sends sampled points up to 50 km ahead)</label>

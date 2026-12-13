@@ -12,6 +12,8 @@ import { BrowserGps, FakeGps } from "./drive/gps.js";
 import { demoPack, demoTrack, trackFromPack } from "./drive/fake-drive.js";
 import { ensurePack, packSummary } from "./drive/pack.js";
 import { APP_VERSION, CACHE_VERSION } from "./version.js";
+import { GEAR_SEED_FIGO_12 } from "./gear.js";
+import { manualCal } from "./fuelcal.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -22,6 +24,12 @@ let settings = Settings.load();
 let link = null, poller = null, wakeLock = null, sessionId = 0;
 const dash = new Dashboard(settings);
 dash.onTileTap = (spec) => dash.openSpark(spec);
+/** Analysers persist what they learn (gear ratios, long-run economy, fuel calibration) through here. */
+dash.onSettings = (patch) => {
+  settings = Settings.save(settings, patch);
+  dash.settings = settings; drive.settings = settings;
+  if ($("settings-sheet").open) { renderGearRows(); renderFuelNote(); }
+};
 const speech = new Speech({ enabled: settings.voice, bridge: new BridgeVoice() });
 const drive = new DriveView({ root: $("drive"), settings, speech, dash });
 let pack = null;
@@ -238,8 +246,36 @@ const FIELDS = [["set-tank", "tankL"], ["set-redline", "redline"], ["set-coolant
 function validNumber(input, n) {
   return input.value.trim() !== "" && Number.isFinite(n) && n >= Number(input.min) && n <= Number(input.max);
 }
+const ORDINAL = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
+function renderGearRows() {
+  const moving = (poller?.latest.values.SPEED ?? 0) >= 15;
+  $("gear-rows").innerHTML = settings.gearRatios.map((g, i) => `<div class="gear-row"><b>${ORDINAL[i]}</b>
+    <span class="ratio">${g?.ratio ? g.ratio.toFixed(1) : "–"} rpm per km/h</span><span class="src" data-src="${g?.source ?? ""}">${g?.source ?? ""}</span>
+    <button class="btn" data-gear="${i}" ${moving ? "" : "disabled"}>Set</button></div>`).join("");
+  $("gear-rows").querySelectorAll("button[data-gear]").forEach((b) => (b.onclick = () => {
+    const next = dash.captureGear(Number(b.dataset.gear));
+    if (!next) hint("Drive at a steady speed above 15 km/h in that gear, then tap Set.");
+  }));
+}
+function renderFuelNote() {
+  const base = "Fuel, economy and range are estimated from airflow. Enter the car's trip average once to scale them to the car; the app also self-calibrates from the fuel-level drop over distance.";
+  $("fuel-cal-note").textContent = settings.fuelCal === 1 && !settings.fuelCalNote ? base : `Calibration ×${settings.fuelCal.toFixed(2)} (${settings.fuelCalNote || "manual"}) · long-run ${settings.longRunKmpl ? settings.longRunKmpl.toFixed(1) + " km/L" : "not yet known"}`;
+}
+$("gear-reset").onclick = () => dash.onSettings({ gearRatios: GEAR_SEED_FIGO_12 });
+$("set-econ-unit").onchange = (e) => applySetting("economyUnit", e.target.value);
+$("fuel-match").onclick = () => {
+  const cluster = Number($("set-cluster-kmpl").value);
+  const ctx = dash.lastCtx, ours = ctx?.trip?.tripAvgKmpl ?? ctx?.air?.kmpl ?? null;
+  if (!cluster || ours == null) { hint(ours == null ? "Drive a little first so there is an estimate to match." : "Enter the cluster's km/L."); return; }
+  const k = manualCal(ours * settings.fuelCal, cluster);   // ours already includes the current factor; k replaces it
+  dash.onSettings({ fuelCal: Math.round(k * 1000) / 1000, fuelCalNote: `manual · matched to ${cluster} km/L` });
+};
+setInterval(() => { if ($("settings-sheet").open) renderGearRows(); }, 2000);
+
 function fillSettings() {
   for (const [id, key] of FIELDS) $(id).value = settings[key];
+  $("set-econ-unit").value = settings.economyUnit;
+  renderGearRows(); renderFuelNote();
   $("set-keep-awake").checked = settings.keepAwake;
   $("set-fullscreen").checked = settings.fullscreen;
   $("set-weather").checked = settings.weather;

@@ -87,3 +87,9 @@ test("acceleration ignores samples after a long gap", () => {
   const r = tripReport(st, last.ts);
   near(r.accelG, 10 / 3.6 / 9.81, 0.1);
 });
+
+test("trip average is also reported in km/L", () => {
+  const { st, last } = run(steady(60, 0, 120, { fuelFlowLh: 6 }));
+  near(tripReport(st, last.ts).tripAvgKmpl, 10, 0.05);   // 2 km on 0.2 L
+  assert.equal(tripReport(run(steady(60, 0, 10, { fuelFlowLh: 6 })).st, 0).tripAvgKmpl, null);
+});

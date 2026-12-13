@@ -43,7 +43,7 @@ test("poll yields fast values, MIL from advertised set, requests ≤2 pids", asy
   let snap = await p.pollOnce();
   assert.ok(snap.values.RPM > 700);
   for (let i = 0; i < 4; i++) snap = await p.pollOnce();   // medium PIDs rotate in over a few cycles
-  assert.ok(snap.values.ENGINE_LOAD != null && snap.values.THROTTLE_POS != null);
+  assert.ok(snap.values.ABSOLUTE_LOAD != null && snap.values.THROTTLE_POS != null);
   assert.equal(snap.mil, false);
   assert.equal(snap.dtcCount, 0);
   assert.ok(typeof snap.values.ELM_VOLTAGE === "number");

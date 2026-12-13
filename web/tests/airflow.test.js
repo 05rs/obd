@@ -26,3 +26,16 @@ test("fuel flow, economy, power, torque, vacuum", () => {
   assert.equal(vacuumKpa(110, 98), 0, "never negative on a naturally aspirated engine");
   assert.equal(vacuumKpa(null, 98), null);
 });
+
+test("volumetric efficiency falls with manifold vacuum; calibration scales fuel; km/L conversions", async () => {
+  const { estimateAirflow, fuelFlowLh, economyKmpl, effectiveVe } = await import("../js/airflow.js");
+  near(effectiveVe(0.8, 55, 98), 0.8 * (0.55 + 0.5 * 55 / 98), 1e-9);
+  near(effectiveVe(0.8, 98, 98), 0.8 * 1.05, 1e-9, "capped at 1.05× near wide-open throttle");
+  near(effectiveVe(0.8, 20, 98), 0.8 * (0.55 + 0.5 * 20 / 98), 1e-9);
+  assert.equal(effectiveVe(0.8, 55, null), 0.8, "no barometric reading: plain VE");
+  near(estimateAirflow({ map: 55, iat: 40, rpm: 2450, disp: 1.5, ve: 0.8, baro: 98 }), 15.0 * (0.55 + 0.5 * 55 / 98), 0.2);
+  near(fuelFlowLh(15, 1.0, 0.8), 4.93 * 0.8, 0.05);
+  near(economyKmpl(4.93, 87), 87 / 4.93, 0.01);
+  assert.equal(economyKmpl(4.93, 3), null);
+  assert.equal(economyKmpl(0, 87), null, "no flow, no ratio");
+});

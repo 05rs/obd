@@ -10,6 +10,9 @@ const CHARGE_FULL_V = 13.2, CHARGE_REGULATED_V = 12.5, CHARGE_WEAK_V = 12.2, OVE
 const HP_PER_KW = 1.341;
 const NM_RPM_PER_KW = 9549;
 
+/** Absolute load (air charge ÷ cylinder volume) when available; Ford's calculated load saturates at a light pedal. */
+export const loadPct = (v) => v.ABSOLUTE_LOAD ?? v.ENGINE_LOAD ?? null;
+
 export const engineOff = (rpm) => rpm == null || rpm < ENGINE_ON_RPM;
 export const warmingUp = (coolant) => coolant != null && coolant < WARM_COOLANT;
 
@@ -52,7 +55,7 @@ export const estimatePowerHp = (torqueNm, rpm) => (torqueNm == null || rpm == nu
 export function derive(snap, history, settings, now = Date.now()) {
   const v = snap.values;
   const volts = v.CONTROL_MODULE_VOLTAGE ?? v.ELM_VOLTAGE ?? null;
-  const torqueNm = estimateTorque(v.ENGINE_LOAD, settings.peakTorqueNm);
+  const torqueNm = estimateTorque(loadPct(v), settings.peakTorqueNm);
   return Object.freeze({
     off: engineOff(v.RPM),
     warming: warmingUp(v.COOLANT_TEMP),

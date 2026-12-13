@@ -74,7 +74,7 @@ export function valueBytes(pid, t, scenario = "idle") {
     "1F": w(Math.round(t)),
     "21": [0, 0], "2E": [drive ? 60 : 0], "2F": [Math.round(0.42 * 255)], "30": [12], "31": w(1234), "33": [BARO_KPA],
     "3C": w((Math.round(drive ? 650 : 273) + 40) * 10),
-    "42": w(Math.round(volts * 1000)), "43": w(Math.round((load / 100) * 255)), "44": w(32768),
+    "42": w(Math.round(volts * 1000)), "43": w(Math.round(((22 + 0.7 * car.throttle) / 100) * 255)), "44": w(32768),
     "45": [24], "46": [12 + 40], "47": [24], "49": [Math.round(Math.min(100, car.throttle + 2) / 100 * 255)], "4A": [20], "4C": [12],
   };
   return table[pid] ?? new Array(NB[pid] ?? 1).fill(0);
