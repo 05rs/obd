@@ -112,6 +112,7 @@ class SyncService : Service() {
             is LanEvent.Pulled -> { pulled += 1; publish("Computer fetched ${e.name}") }
             is LanEvent.Paired -> { pairingText = null; publish("Paired with ${e.name}") }
             LanEvent.Lockout -> { failed = true; publish("Too many bad tokens: sync closed"); stopSelf() }
+            is LanEvent.Error -> publish(e.message)
         }
     }
 

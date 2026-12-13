@@ -14,12 +14,14 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.Semaphore
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 sealed interface LanEvent {
     data class Pulled(val name: String) : LanEvent
     data class Paired(val name: String) : LanEvent
     data object Lockout : LanEvent
+    data class Error(val message: String) : LanEvent
 }
 
 /**
@@ -72,7 +74,10 @@ class LanServer(
     }
 
     private fun handle(c: Socket) {
-        val req = Http.read(c.getInputStream(), System.currentTimeMillis() + REQUEST_DEADLINE_MS) ?: return
+        // Handshake explicitly so a TLS failure is reported instead of looking like a silently closed connection.
+        try { (c as? SSLSocket)?.startHandshake() }
+        catch (e: Exception) { android.util.Log.w("obd-lan", "TLS handshake failed", e); onEvent(LanEvent.Error("TLS handshake failed: ${e.javaClass.simpleName}: ${e.message}")); return }
+        val req = try { Http.read(c.getInputStream(), System.currentTimeMillis() + REQUEST_DEADLINE_MS) } catch (e: Exception) { onEvent(LanEvent.Error("request failed: ${e.message}")); null } ?: return
         route(req).write(c.getOutputStream())
     }
 
