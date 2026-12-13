@@ -32,7 +32,7 @@ object ServerCert {
                 .setKeySize(2048)
                 .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512, KeyProperties.DIGEST_SHA1)
                 .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1, KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)   // NONE is refused as non-randomised encryption
                 .setCertificateSubject(X500Principal("CN=OBD Bridge"))
                 .setCertificateSerialNumber(BigInteger.valueOf(now))
                 .setCertificateNotBefore(Date(now - 24 * 3600 * 1000L))
