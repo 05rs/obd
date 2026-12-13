@@ -1,0 +1,18 @@
+[project]
+name = "obd-live"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168.0",
+    "obd>=0.7.3",
+    "pyserial>=3.5",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "elm327-emulator>=4.0.0",
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]

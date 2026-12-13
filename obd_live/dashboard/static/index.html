@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBD live dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #ffffff; --surface-2: #f4f4f4; --text-primary: #191919; --text-secondary: #666666;
+    --grid: #e7e7e7; --series-1: #257de0; --series-fill: rgba(37,125,224,.12);
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-1: #191919; --surface-2: #232323; --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --grid: #303030; --series-1: #338ced; --series-fill: rgba(51,140,237,.18);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-1: #191919; --surface-2: #232323; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --series-1: #338ced; --series-fill: rgba(51,140,237,.18);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, system-ui, sans-serif; background: var(--surface-1); color: var(--text-primary); }
+  header { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--grid); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .meta { color: var(--text-secondary); font-size: 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .meta b { color: var(--text-primary); font-weight: 500; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-secondary); }
+  .dot.good { background: var(--good); } .dot.critical { background: var(--critical); } .dot.warning { background: var(--warning); }
+  .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  button, select { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--grid); background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
+  button:hover { border-color: var(--text-secondary); }
+  main { padding: 16px 20px 32px; }
+  .hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface-2); border: 1px solid var(--grid); border-radius: 10px; padding: 12px 14px 8px; position: relative; }
+  .tile .label { color: var(--text-secondary); font-size: 12px; display: flex; justify-content: space-between; }
+  .tile .label .pid { font-variant-numeric: tabular-nums; opacity: .7; }
+  .tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0 0; letter-spacing: -.02em; }
+  .hero .tile .value { font-size: 40px; }
+  .tile .unit { font-size: 13px; color: var(--text-secondary); font-weight: 400; margin-left: 4px; }
+  .tile .range { color: var(--text-secondary); font-size: 11px; display: flex; justify-content: space-between; margin-top: 2px; }
+  .tile canvas { display: block; width: 100%; height: 44px; margin-top: 6px; }
+  .hero .tile canvas { height: 64px; }
+  .tile.stale .value { color: var(--text-secondary); }
+  .bar { height: 4px; background: var(--grid); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--series-1); border-radius: 2px; transition: width .3s; }
+  section h2 { font-size: 13px; color: var(--text-secondary); font-weight: 500; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: .06em; }
+  .dtc-panel { background: var(--surface-2); border: 1px solid var(--grid); border-radius: 10px; padding: 12px 14px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .codes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .code { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--critical); color: var(--text-primary); font-family: ui-monospace, monospace; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  td.num { text-align: right; }
+  .hidden { display: none; }
+  .tooltip { position: fixed; pointer-events: none; background: var(--text-primary); color: var(--surface-1); padding: 4px 8px; border-radius: 4px; font-size: 12px; transform: translate(-50%, -130%); white-space: nowrap; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OBD live</h1>
+  <div class="meta">
+    <span>Adapter <b id="adapter">…</b></span>
+    <span>Protocol <b id="protocol">…</b></span>
+    <span>VIN <b id="vin">…</b></span>
+    <span>Sensors <b id="count">…</b></span>
+    <span>Cycle <b id="cycle">…</b></span>
+  </div>
+  <span class="status"><span class="dot" id="link-dot"></span><span id="link-text">connecting</span></span>
+  <span class="status"><span class="dot" id="mil-dot"></span><span id="mil-text">MIL unknown</span></span>
+  <div class="controls">
+    <select id="window" title="Sparkline window">
+      <option value="60">Last 1 min</option>
+      <option value="180" selected>Last 3 min</option>
+      <option value="300">Last 5 min</option>
+    </select>
+    <button id="toggle-table">Table view</button>
+    <button id="theme">Theme</button>
+  </div>
+</header>
+<main>
+  <div class="hero" id="hero"></div>
+  <div class="grid" id="grid"></div>
+  <section>
+    <h2>Diagnostics</h2>
+    <div class="dtc-panel">
+      <button id="read-dtcs">Read stored codes</button>
+      <button id="clear-dtcs" title="Mode 04: clears codes and freeze frames">Clear codes</button>
+      <div class="codes" id="codes"><span style="color:var(--text-secondary)">Not read yet</span></div>
+    </div>
+  </section>
+  <section id="table-section" class="hidden">
+    <h2>All sensors</h2>
+    <table><thead><tr><th>Sensor</th><th>PID</th><th class="num">Value</th><th>Unit</th><th class="num">Min</th><th class="num">Max</th><th class="num">Samples</th></tr></thead><tbody id="tbody"></tbody></table>
+  </section>
+</main>
+<div class="tooltip" id="tooltip"></div>
+<script>
+(() => {
+  const HERO = new Set(["RPM", "SPEED", "ENGINE_LOAD", "COOLANT_TEMP"]);
+  const $ = (id) => document.getElementById(id);
+  const state = { sensors: [], history: {}, latest: {}, windowSec: 180 };
+  const tiles = new Map();
+
+  function fmt(v, unit) {
+    if (v == null) return "–";
+    if (unit === "") return String(Math.round(v));
+    const digits = Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
+    return v.toFixed(unit === "rpm" || unit === "km/h" || unit === "s" || unit === "km" || unit === "min" ? 0 : digits);
+  }
+
+  function makeTile(s) {
+    const el = document.createElement("div");
+    el.className = "tile stale";
+    el.innerHTML = `<div class="label"><span>${s.label}</span><span class="pid">${s.pid}</span></div>
+      <div class="value"><span class="v">–</span><span class="unit">${s.unit}</span></div>
+      <div class="bar"><i></i></div>
+      <canvas></canvas>`;
+    const canvas = el.querySelector("canvas");
+    canvas.addEventListener("mousemove", (e) => hover(e, s, canvas));
+    canvas.addEventListener("mouseleave", () => ($("tooltip").style.display = "none"));
+    (HERO.has(s.name) ? $("hero") : $("grid")).appendChild(el);
+    tiles.set(s.name, { el, v: el.querySelector(".v"), bar: el.querySelector(".bar i"), canvas, spec: s });
+  }
+
+  function series(name) {
+    const pts = state.history[name] || [];
+    const cutoff = Date.now() - state.windowSec * 1000;
+    return pts.filter((p) => Date.parse(p[0]) >= cutoff);
+  }
+
+  function draw(t) {
+    const pts = series(t.spec.name);
+    const c = t.canvas, dpr = devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+    const ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    ctx.strokeStyle = css.getPropertyValue("--grid").trim(); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, h - 0.5); ctx.lineTo(w, h - 0.5); ctx.stroke();
+    if (pts.length < 2) return;
+    const t0 = Date.parse(pts[0][0]), t1 = Date.parse(pts[pts.length - 1][0]) || t0 + 1;
+    let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+    const x = (ts) => ((Date.parse(ts) - t0) / Math.max(1, t1 - t0)) * (w - 2) + 1;
+    const y = (v) => h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(x(p[0]), y(p[1])) : ctx.moveTo(x(p[0]), y(p[1]))));
+    ctx.strokeStyle = css.getPropertyValue("--series-1").trim(); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.lineTo(x(pts[pts.length - 1][0]), h); ctx.lineTo(x(pts[0][0]), h); ctx.closePath();
+    ctx.fillStyle = css.getPropertyValue("--series-fill").trim(); ctx.fill();
+    const last = pts[pts.length - 1];
+    ctx.beginPath(); ctx.arc(x(last[0]), y(last[1]), 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = css.getPropertyValue("--series-1").trim(); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = css.getPropertyValue("--surface-2").trim(); ctx.stroke();
+    t._scale = { x, pts };
+  }
+
+  function hover(e, s, canvas) {
+    const t = tiles.get(s.name);
+    if (!t._scale) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    let best = null, bd = Infinity;
+    for (const p of t._scale.pts) { const d = Math.abs(t._scale.x(p[0]) - px); if (d < bd) { bd = d; best = p; } }
+    if (!best) return;
+    const tip = $("tooltip");
+    tip.textContent = `${new Date(best[0]).toLocaleTimeString()}  ${fmt(best[1], s.unit)} ${s.unit}`;
+    tip.style.left = e.clientX + "px"; tip.style.top = rect.top + "px"; tip.style.display = "block";
+  }
+
+  function render() {
+    const vals = state.latest.values || {};
+    for (const [name, t] of tiles) {
+      const v = vals[name];
+      t.v.textContent = fmt(v, t.spec.unit);
+      t.el.classList.toggle("stale", v == null);
+      const span = t.spec.hi - t.spec.lo;
+      t.bar.style.width = v == null ? "0%" : Math.max(0, Math.min(100, ((v - t.spec.lo) / span) * 100)) + "%";
+      draw(t);
+    }
+    $("cycle").textContent = state.latest.cycle_ms != null ? state.latest.cycle_ms + " ms" : "…";
+    const mil = state.latest.mil;
+    $("mil-dot").className = "dot " + (mil == null ? "" : mil ? "critical" : "good");
+    $("mil-text").textContent = mil == null ? "MIL unknown" : mil ? `MIL ON · ${state.latest.dtc_count} code(s)` : "MIL off";
+    if (!$("table-section").classList.contains("hidden")) renderTable();
+  }
+
+  function renderTable() {
+    const vals = state.latest.values || {};
+    $("tbody").innerHTML = state.sensors.map((s) => {
+      const pts = state.history[s.name] || [];
+      const nums = pts.map((p) => p[1]);
+      const mn = nums.length ? Math.min(...nums) : null, mx = nums.length ? Math.max(...nums) : null;
+      return `<tr><td>${s.label}</td><td>${s.pid}</td><td class="num">${fmt(vals[s.name], s.unit)}</td><td>${s.unit}</td>
+        <td class="num">${fmt(mn, s.unit)}</td><td class="num">${fmt(mx, s.unit)}</td><td class="num">${pts.length}</td></tr>`;
+    }).join("");
+  }
+
+  function pushHistory(snap) {
+    for (const [name, v] of Object.entries(snap.values || {})) {
+      if (v == null) continue;
+      const arr = (state.history[name] ||= []);
+      if (arr.length && arr[arr.length - 1][0] === snap.ts) continue;
+      arr.push([snap.ts, v]);
+      if (arr.length > 1200) arr.shift();
+    }
+  }
+
+  async function init() {
+    const meta = await (await fetch("/api/meta")).json();
+    state.sensors = meta.sensors;
+    $("adapter").textContent = meta.adapter || "?";
+    $("protocol").textContent = meta.protocol || "?";
+    $("vin").textContent = meta.vin || "n/a";
+    $("count").textContent = `${meta.sensors.length}${meta.batching ? " · batched" : ""}`;
+    meta.sensors.forEach(makeTile);
+    state.history = await (await fetch("/api/history")).json();
+    connect();
+  }
+
+  function connect() {
+    const es = new EventSource("/events");
+    es.onopen = () => { $("link-dot").className = "dot good"; $("link-text").textContent = "live"; };
+    es.onerror = () => { $("link-dot").className = "dot warning"; $("link-text").textContent = "reconnecting"; };
+    es.onmessage = (e) => { state.latest = JSON.parse(e.data); pushHistory(state.latest); render(); };
+  }
+
+  async function readDtcs() {
+    $("codes").innerHTML = `<span style="color:var(--text-secondary)">Reading…</span>`;
+    const r = await (await fetch("/api/dtcs", { method: "POST" })).json();
+    $("codes").innerHTML = r.dtcs.length
+      ? r.dtcs.map((c) => `<span class="code">${c}</span>`).join("")
+      : `<span style="color:var(--good)">✓ No stored codes</span>`;
+  }
+
+  $("read-dtcs").onclick = readDtcs;
+  $("clear-dtcs").onclick = async () => {
+    if (!confirm("Clear all stored trouble codes and freeze-frame data?")) return;
+    const r = await (await fetch("/api/dtcs/clear", { method: "POST" })).json();
+    $("codes").innerHTML = `<span>${r.cleared ? "Codes cleared" : "Clear failed"}</span>`;
+  };
+  $("toggle-table").onclick = () => { $("table-section").classList.toggle("hidden"); renderTable(); };
+  $("theme").onclick = () => {
+    const cur = document.documentElement.dataset.theme;
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = (cur ? cur === "dark" : dark) ? "light" : "dark";
+    render();
+  };
+  $("window").onchange = (e) => { state.windowSec = +e.target.value; render(); };
+  addEventListener("resize", render);
+  init();
+})();
+</script>
+</body>
+</html>

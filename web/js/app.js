@@ -1,0 +1,238 @@
+// App wiring: transport, connect/disconnect, header status, sheets, settings, wake lock.
+import { ElmLink, WebSerialTransport } from "./elm.js";
+import { FakeElmTransport } from "./fake-elm.js";
+import { Poller } from "./poller.js";
+import { Dashboard } from "./ui.js";
+import * as Settings from "./settings.js";
+import { fmtClock } from "./format.js";
+import { DriveView } from "./drive/drive-view.js";
+import { Speech } from "./drive/speech.js";
+import { BrowserGps, FakeGps } from "./drive/gps.js";
+import { demoPack, demoTrack, trackFromPack } from "./drive/fake-drive.js";
+import { ensurePack, packSummary } from "./drive/pack.js";
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const MOCK = params.has("mock");
+const POLL_INTERVAL_MS = 150;
+
+let settings = Settings.load();
+let link = null, poller = null, wakeLock = null, sessionId = 0;
+const dash = new Dashboard(settings);
+dash.onTileTap = (spec) => dash.openSpark(spec);
+const speech = new Speech({ enabled: settings.voice });
+const drive = new DriveView({ root: $("drive"), settings, speech, dash });
+let pack = null;
+drive.onStatus = ({ gps, gpsError, mapError, providerError }) => {
+  if (mapError) { hint(`Map unavailable: ${mapError}`); return; }
+  if (providerError) { hint(providerError); return; }
+  const el = $("gps-stat");
+  el.hidden = false;
+  el.dataset.state = gps ? "live" : "off";
+  $("gps-val").textContent = gps ? `±${Math.round(gps.accuracyM)} m` : gpsError ? "no fix" : "–";
+};
+
+function setLink(state, text) {
+  $("link-pill").dataset.state = state;
+  $("link-text").textContent = text;
+  $("connect-btn").textContent = state === "live" ? "Disconnect" : "Connect";
+  $("connect-btn").disabled = state === "busy";
+  for (const id of ["mil-stat", "codes-stat", "mon-stat", "trip-stat"]) $(id).hidden = state !== "live";
+  if (state !== "live") { $("link-meta").textContent = ""; $("footer").dataset.level = "off"; $("footer-title").textContent = "Not connected"; $("footer-body").textContent = ""; }
+}
+function hint(text) { const h = $("hint"); h.hidden = !text; h.textContent = text ?? ""; }
+
+async function makeTransport() {
+  if (MOCK) return new FakeElmTransport({ maxBatch: 2, scenario: params.get("scenario") ?? "idle", latencyMs: 40 });
+  if (!WebSerialTransport.supported()) throw new Error("Web Serial is not available. Use Chrome ≥138 on Android over HTTPS.");
+  return (await WebSerialTransport.remembered()) ?? (await WebSerialTransport.request());
+}
+
+async function connect() {
+  const session = ++sessionId;
+  try {
+    setLink("busy", "Connecting…"); hint(null);
+    const transport = await makeTransport();
+    link = new ElmLink(transport);
+    link.onDrop = () => { if (session === sessionId) onDrop("Connection lost"); };
+    transport.onError = () => { if (session === sessionId) onDrop("Bluetooth link dropped"); };
+    await link.open();
+    setLink("busy", "Waking adapter…");
+    await link.initialise();
+    setLink("busy", "Reading ECU…");
+    const p = new Poller(link, { batchHint: settings.batchHint });
+    await p.start();
+    poller = p;
+    dash.resetTrip();
+    if (poller.batchSize !== settings.batchHint) settings = Settings.save(settings, { batchHint: poller.batchSize });
+    dash.build(poller.supported);
+    renderVehicle();
+    setLink("live", "Live");
+    poller.onSnapshot = (snap) => { dash.update(snap, poller.history); if (dash.lastCtx) drive.onObd(dash.lastCtx); renderStatus(snap); };
+    poller.run(POLL_INTERVAL_MS).catch((err) => { if (session === sessionId) onDrop(err.message); });
+    keepAwake(); // fire-and-forget: wake lock must never block the data loop
+    startDrive().catch((err) => hint(`Drive view: ${err.message}`));
+  } catch (err) {
+    console.error(err);
+    await teardown();
+    setLink("off", "Not connected");
+    hint(friendlyError(err));
+  }
+}
+
+/** Stop polling and close the link; a new session id makes callbacks from the old link no-ops. */
+async function teardown() {
+  sessionId++;
+  drive.stop();
+  dash.setFooterOverride(null);
+  poller?.stop(); poller = null;
+  try { await link?.close(); } catch { /* already closed */ }
+  link = null;
+  releaseWake();
+}
+
+async function disconnect() { await teardown(); setLink("off", "Not connected"); }
+
+// ---- drive view ---------------------------------------------------------------
+async function startDrive() {
+  if (drive.gps) return;
+  const session = sessionId, demo = MOCK && params.has("gps"), realPack = !demo || params.has("realpack");
+  const packId = params.get("pack") ?? settings.packId;
+  if (!realPack) pack = demoPack();
+  else {
+    try { pack = await ensurePack(packId, `packs/${packId}.json.gz`); }
+    catch (err) { pack = null; console.warn("region pack", err.message); if (demo) pack = demoPack(); }
+  }
+  if (session !== sessionId || drive.gps) return;   // disconnected (or restarted) while the pack was loading
+  $("pack-status").textContent = `Region pack: ${packSummary(pack)}`;
+  // Demo replay: the synthetic route, or (with &realpack=1) the longest NH 48 stretch in the real pack.
+  const track = demo ? (params.has("realpack") && trackFromPack(pack)) || demoTrack() : null;
+  const gpsSource = demo ? new FakeGps({ track, speedKmh: () => poller?.latest.values.SPEED ?? 0 })
+    : BrowserGps.supported() ? new BrowserGps() : null;
+  if (!gpsSource) { hint("No GPS available in this browser."); return; }
+  await drive.start({ gpsSource, pack });
+}
+function setView(view) {
+  settings = Settings.save(settings, { view });
+  document.querySelector("main").dataset.view = view;
+  document.querySelectorAll("#view-switch button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+  drive.setVisible(view === "drive");
+}
+
+function onDrop(msg) {
+  teardown();
+  setLink("off", "Disconnected");
+  hint(`${msg}. Tap Connect to retry. If the adapter stays silent, unplug it from the car and plug it back in.`);
+}
+
+function friendlyError(err) {
+  const m = String(err?.message ?? err);
+  if (/No port selected|NotFoundError/i.test(m)) return "No adapter chosen. Pair \"OBDII\" in Android Bluetooth settings, then tap Connect and pick it.";
+  if (/0100/.test(m)) return "Adapter answered but the car did not. Turn the ignition on, then tap Connect again.";
+  if (/Failed to open|NetworkError|open/i.test(m)) return "Could not open the Bluetooth link. Is the adapter powered and paired? Is another app (Car Scanner) connected to it?";
+  return m;
+}
+
+// ---- header status -------------------------------------------------------------
+function renderStatus(snap) {
+  const hz = poller?.rateHz;
+  $("link-meta").textContent = `${hz ? hz.toFixed(1) + " Hz, " : ""}${poller?.supported.length ?? 0} sensors`;
+  $("mil-val").textContent = snap.mil == null ? "–" : snap.mil ? "on" : "off";
+  $("mil-stat").dataset.on = String(Boolean(snap.mil));
+  $("codes-val").textContent = snap.dtcCount ?? "–";
+  $("mon-val").textContent = snap.monitors ? `${snap.monitors.ready}/${snap.monitors.supported}` : "–";
+}
+function tick() {
+  const now = new Date();
+  $("clock").textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  if (poller) $("trip-val").textContent = fmtClock(dash.elapsedMs());
+}
+setInterval(tick, 1000); tick();
+
+function renderVehicle() {
+  const rows = { VIN: poller?.vin ?? "–", Adapter: link?.ident ?? "–", Protocol: link?.protocol ?? "–", "Batch size": poller?.batchSize ?? "–",
+    Sensors: poller?.supported.join(" ") ?? "–" };
+  $("vehicle-info").innerHTML = Object.entries(rows).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function renderDebug() {
+  const log = link?.rawLog.slice(-30) ?? [];
+  $("debug-log").textContent = log.length ? log.map((r) => `${r.cmd.padEnd(8)} → ${r.reply || "(timeout)"}`).join("\n") : "—";
+  $("debug-meta").textContent = poller?.latest.cycleMs != null ? `cycle ${poller.latest.cycleMs} ms` : "";
+}
+
+async function keepAwake() {
+  if (!settings.keepAwake || !("wakeLock" in navigator)) return;
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* denied */ }
+}
+function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && poller) keepAwake(); });
+
+// ---- sheets & buttons -------------------------------------------------------------
+$("connect-btn").onclick = () => (poller ? disconnect() : connect());
+$("dtc-btn").onclick = () => $("dtc-sheet").showModal();
+$("settings-btn").onclick = () => { fillSettings(); renderVehicle(); renderDebug(); $("settings-sheet").showModal(); };
+$("sensors-btn").onclick = () => { $("settings-sheet").close(); dash.renderSensors(poller?.latest.values ?? {}); $("sensors-sheet").showModal(); };
+$("night-btn").onclick = () => {
+  settings = Settings.save(settings, { nightPanel: !settings.nightPanel });
+  dash.settings = settings;
+  renderNight();
+  if (poller) dash.update(poller.latest, poller.history);
+};
+function renderNight() { $("night-btn").setAttribute("aria-pressed", String(settings.nightPanel)); }
+$("voice-btn").onclick = () => { settings = Settings.save(settings, { voice: !settings.voice }); speech.enabled = settings.voice; renderVoice(); if (settings.voice) speech.prime(true); };
+document.addEventListener("pointerdown", () => speech.prime(false), { once: true, capture: true });
+function renderVoice() { $("voice-btn").setAttribute("aria-pressed", String(settings.voice)); $("voice-btn").querySelector(".ico").textContent = settings.voice ? "🔈" : "🔇"; }
+document.querySelectorAll("#view-switch button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$("set-weather").onchange = (e) => { settings = Settings.save(settings, { weather: e.target.checked }); drive.settings = settings; };
+$("set-tomtom").onchange = (e) => { settings = Settings.save(settings, { tomtomKey: e.target.value.trim() }); drive.settings = settings; };
+$("pack-refresh").onclick = async () => {
+  $("pack-status").textContent = "Region pack: downloading…";
+  try { pack = await ensurePack(settings.packId, `packs/${settings.packId}.json.gz`, { refresh: true }); drive.setPack(pack); $("pack-status").textContent = `Region pack: ${packSummary(pack)}`; }
+  catch (err) { $("pack-status").textContent = `Region pack: ${err.message}`; }
+};
+document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+$("dtc-read").onclick = async () => {
+  if (!poller) return hint("Connect first.");
+  $("codes").innerHTML = `<span class="muted">Reading…</span>`;
+  const codes = await poller.readDtcs();
+  $("codes").innerHTML = codes.length ? codes.map((c) => `<span class="code">${c}</span>`).join("") : `<span style="color:var(--good)">✓ No stored codes</span>`;
+};
+$("dtc-clear").onclick = async () => {
+  if (!poller) return hint("Connect first.");
+  if (!confirm("Clear all stored trouble codes and freeze-frame data?")) return;
+  const ok = await poller.clearDtcs();
+  $("codes").innerHTML = `<span>${ok ? "Codes cleared" : "Clear failed"}</span>`;
+};
+
+const FIELDS = [["set-tank", "tankL"], ["set-redline", "redline"], ["set-coolant", "coolantWarn"], ["set-disp", "displacementL"],
+  ["set-ve", "volumetricEff"], ["set-torque", "peakTorqueNm"], ["set-idle", "idleThrottle"]];
+/** Reject blank, non-finite or out-of-range numbers; a zero range would make bars divide by zero. */
+function validNumber(input, n) {
+  return input.value.trim() !== "" && Number.isFinite(n) && n >= Number(input.min) && n <= Number(input.max);
+}
+function fillSettings() {
+  for (const [id, key] of FIELDS) $(id).value = settings[key];
+  $("set-keep-awake").checked = settings.keepAwake;
+  $("set-weather").checked = settings.weather;
+  $("set-tomtom").value = settings.tomtomKey;
+}
+function applySetting(key, raw) {
+  settings = Settings.save(settings, { [key]: raw });
+  dash.settings = settings; drive.settings = settings;
+  if (poller) { dash.build(poller.supported); dash.update(poller.latest, poller.history); }
+}
+for (const [id, key] of FIELDS) {
+  $(id).onchange = (e) => {
+    const n = Number(e.target.value);
+    if (!validNumber(e.target, n)) { e.target.value = settings[key]; return; }
+    applySetting(key, n);
+  };
+}
+$("set-keep-awake").onchange = (e) => applySetting("keepAwake", e.target.checked);
+
+// ---- boot --------------------------------------------------------------------
+renderNight(); renderVoice(); setView(params.get("view") ?? settings.view);
+if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if (MOCK) { hint("Demo mode: simulated adapter and car."); connect(); }
+else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS.");
+else WebSerialTransport.remembered().then((t) => { if (t) connect(); });

@@ -1,0 +1,106 @@
+# OBD Drive
+
+Live engine dashboard for the phone. A plain web page (PWA) that talks to an ELM327 **Bluetooth Classic**
+adapter directly from **Chrome for Android (138 or newer)** using Web Serial over Bluetooth RFCOMM.
+No native app, no account, no server: all OBD logic runs in the page.
+
+## Phone setup (once)
+
+1. Plug the adapter into the car, ignition on. In Android **Settings → Bluetooth**, pair the adapter
+   (commonly named **OBDII**, PIN 1234 or 0000).
+2. Disconnect any other OBD app (Car Scanner etc.); the adapter serves one client at a time.
+3. Open the dashboard URL in **Chrome** (not Samsung Internet). Menu → **Add to Home screen** to install it.
+4. Tap **Connect**, pick the adapter in the port picker. Gauges appear within a few seconds.
+
+Later launches: open the app, tap Connect (Chrome remembers the port, so the picker is skipped).
+
+## What it shows
+
+One fixed screen, no scrolling, laid out for the phone in landscape. Values marked ◇ are calculated from other
+sensors (the footer legend says so); this car has no MAF, torque or oil-temperature PIDs.
+
+**Speed cluster (left):** speed, estimated gear ◇ (learned from the rpm/speed ratio while cruising, shows "–" until
+three gears have been seen), a segmented tachometer with the redline hatched, throttle and pedal bars, acceleration ◇ in g,
+and the best 0–100 km/h time this trip ◇.
+
+**Tile grid (right), four columns of five:**
+- *Engine*: coolant (with the trip analysis below: cold start / warm-up rate / thermostat opening / fan cycling / trend),
+  catalyst temperature (oil temperature takes this slot on cars that report it), load, timing, manifold vacuum ◇
+  (barometric minus intake pressure; at a warm idle 55 to 70 kPa is normal, under 45 raises a "Low idle vacuum" warning).
+- *Fuel*: economy now ◇, trip average ◇, fuel flow ◇ (with idle flow), tank in litres and %, range ◇ at trip average.
+- *Air and mixture*: intake air (ambient as sub), airflow ◇ (speed-density from intake pressure, rpm, intake temperature,
+  displacement and volumetric efficiency from Settings), short and long fuel trim as centred bars, lambda with O2 voltage.
+- *Power and trip*: battery volts with charge state and remembered state of charge, power ◇ and torque ◇ from airflow,
+  distance ◇ with fuel used, average speed ◇ with idle share of time.
+
+**Header:** live rate and sensor count, MIL, stored-code count, readiness monitors ready/supported, trip time, clock.
+**Footer:** the most important message right now. Red for engine hot / not charging, amber for trims, low fuel, weak
+battery and thermostat or fan suspicions, grey for warming up or engine off, otherwise "All systems normal". The tile
+that owns an alert gets a matching frame. **Night panel** (☾) dims tiles until they are relevant; alerts always light up.
+Tap any tile for a sparkline of the last minutes (coolant marks the thermostat knee and fan peaks/troughs).
+**Codes** reads (mode 03) and clears (mode 04) trouble codes; Settings → All sensors lists every supported PID.
+
+Portrait shows the speed cluster and the ten most useful tiles in two columns, still without scrolling.
+
+## Drive view
+
+The **Drive** switch in the header shows a heading-up map (MapLibre + OpenFreeMap, no account), an "Ahead on this road"
+list, and a speed panel with the posted limit, gear, rpm and six tiles. Hazards come from a region pack built from
+OpenStreetMap (speed cameras including ANPR cameras, speed breakers, toll booths and the road network), from the road
+geometry itself (sharp curves with a safe speed), from NHAI published car fees (toll price), from Open-Meteo (rain ahead,
+optional) and from TomTom (roadworks, incidents and posted limits, only when you add an API key in Settings). Alerts are
+spoken (Voice button) and shown in the footer with a progress line: "Speed camera in 450 m · Limit 80 km/h, you're at 87.
+Slow down." Tap the map chip to switch between heading-up with auto zoom and north-up.
+
+Honest limits: India has no official camera feed, so camera coverage is whatever OpenStreetMap has (dense in Delhi NCR,
+Bengaluru and Kerala, thin elsewhere). Speed limits fall back to road-class defaults, shown dashed. The pack holds roads
+and hazards, not map tiles; tiles you have driven past are cached by the service worker. Privacy: your position leaves the
+phone only for Open-Meteo (if enabled) and TomTom (if a key is set); map tiles reveal the area you are viewing.
+
+Region packs: see `packs/README.md` (`tools/build_region_pack.py`, Haryana + Delhi + Rajasthan first).
+Demo: `?mock=1&scenario=drive&gps=1&view=drive` replays a synthetic NH 48 route with invented hazards.
+
+## Settings
+
+Drive data: Open-Meteo rain on/off, TomTom key, region pack refresh. Tank capacity (L), redline, coolant warning threshold, engine displacement (L) and volumetric efficiency (defaults match a
+Ford Figo Aspire 1.2 Ti-VCT: 42 L, 1.2 L, 120 Nm) (for the airflow
+family of estimates), peak torque (fallback power estimate on cars without intake pressure), idle throttle limit, keep
+screen awake. Night panel is remembered from the header button. The Vehicle section shows VIN, adapter, protocol and
+the batch size that worked; Debug lists the last raw command/reply pairs.
+
+## Troubleshooting
+
+- **"Web Serial is not available"**: not Chrome, Chrome older than 138, or the page is not served over HTTPS.
+- **Port picker empty**: the adapter is not paired in Android Bluetooth settings.
+- **"Adapter answered but the car did not"**: ignition off, or the ECU is still waking up. Tap Connect again.
+- **Connect fails or everything reads "–"**: another app holds the adapter, or the adapter has a stale link.
+  Unplug it from the OBD port for 5 s, plug it back in, tap Connect.
+- **Slow first connect**: the app probes which multi-PID batch size the adapter accepts (6 → 3 → 2). It remembers
+  the result, so later connects are fast.
+
+## Development
+
+```sh
+cd web
+node --test tests/*.test.js                 # unit + integration tests against the fake adapter/car
+python3 -m http.server 8077                 # then open http://127.0.0.1:8077/?mock=1&scenario=drive
+```
+
+`?mock=1` swaps the Bluetooth transport for `js/fake-elm.js` (scenarios: `idle`, `drive`, `start`, `hot`), a replay of a real ELM327 v2.1 clone on a
+small Ford (same PID support masks, idle values, and the quirk of going silent on requests with more than
+two PIDs; the VIN is synthetic). `dev/frame.html?p=s25l` (832×384), `?p=s25l-chrome` (832×300) and `?p=s25p` (384×740) render the page at S25
+viewports for screenshots; `?w=&h=&q=` still work for custom sizes.
+
+## Privacy
+
+Engine data, settings, trip state and the region pack stay on the phone (localStorage and IndexedDB). The page is static:
+nothing is sent to the host beyond ordinary page loads. Three things reach other services, all visible in Settings:
+
+- **Map tiles** (OpenFreeMap): the area you are looking at is implied by which tiles are requested. No account, no key.
+- **Rain ahead** (Open-Meteo): off by default; when on, sampled points 8 and 18 km ahead of you are sent every 15 minutes.
+- **TomTom**: only if you paste a key; then a bounding box around the road ahead and single snap points are sent.
+
+The VIN is read from the car and shown in Settings → Vehicle; it never leaves the device. Raw adapter captures made with the
+Python tools (`elm.log*`, `logs/*.csv`) contain the VIN and are git-ignored.
+
+Road data © OpenStreetMap contributors, ODbL; map tiles by OpenFreeMap / OpenMapTiles.

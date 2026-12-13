@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1115">
+<meta name="mobile-web-app-capable" content="yes">
+<title>OBD Drive</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preload" href="fonts/barlow-semi-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="vendor/maplibre-gl.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">OBD<span>Drive</span></div>
+  <div class="seg-switch" id="view-switch"><button data-view="dash" aria-pressed="true">Dash</button><button data-view="drive" aria-pressed="false">Drive</button></div>
+  <div class="stat live" id="link-pill" data-state="off"><i></i><b id="link-text">Not connected</b><span id="link-meta"></span></div>
+  <div class="stat live gps" id="gps-stat" data-state="off" hidden><i></i><b>GPS</b><span id="gps-val">–</span></div>
+  <div class="stat" id="mil-stat" hidden>MIL <b id="mil-val">–</b></div>
+  <div class="stat" id="codes-stat" hidden>Codes <b id="codes-val">–</b></div>
+  <div class="stat opt" id="mon-stat" hidden>Monitors <b id="mon-val">–</b></div>
+  <div class="spacer"></div>
+  <div class="stat" id="trip-stat" hidden>Trip <b id="trip-val">0:00</b></div>
+  <div class="stat clock"><b id="clock">–:–</b></div>
+  <button class="btn ghost" id="night-btn" aria-pressed="true" title="Night panel: dim tiles until they matter">☾<span class="t"> Night</span></button>
+  <button class="btn ghost" id="voice-btn" aria-pressed="true" title="Spoken hazard alerts"><span class="ico">🔈</span><span class="t"> Voice</span></button>
+  <button class="btn ghost" id="dtc-btn" title="Trouble codes">Codes</button>
+  <button class="btn ghost icon" id="settings-btn" aria-label="Settings">⚙</button>
+  <button class="btn primary" id="connect-btn">Connect</button>
+</header>
+
+<main data-view="dash">
+  <div id="dash">
+    <section id="speed" class="card"></section>
+    <section id="grid" class="card grid"></section>
+  </div>
+  <div id="drive" hidden></div>
+</main>
+
+<footer id="footer" data-level="off">
+  <b id="footer-title">Not connected</b><span id="footer-body"></span>
+  <span class="legend" id="footer-legend">calculated from other sensors <i class="dx">◇</i></span>
+  <span class="legend" id="footer-right" hidden></span>
+  <i class="progress" id="footer-progress" hidden></i>
+</footer>
+
+<div class="toast" id="hint" hidden></div>
+
+<dialog id="dtc-sheet" class="sheet">
+  <h2>Trouble codes</h2>
+  <div class="codes" id="codes"><span class="muted">Not read yet</span></div>
+  <div class="row">
+    <button class="btn" id="dtc-read">Read codes</button>
+    <button class="btn danger" id="dtc-clear">Clear codes</button>
+    <span class="spacer"></span>
+    <button class="btn ghost" data-close>Close</button>
+  </div>
+</dialog>
+
+<dialog id="spark-sheet" class="sheet">
+  <h2 id="spark-title">History</h2>
+  <canvas id="spark-canvas" class="spark"></canvas>
+  <p class="muted" id="spark-meta"></p>
+  <div class="row"><span class="spacer"></span><button class="btn" data-close>Close</button></div>
+</dialog>
+
+<dialog id="sensors-sheet" class="sheet">
+  <h2>All sensors</h2>
+  <dl class="kv sensors" id="sensors"></dl>
+  <div class="row"><span class="spacer"></span><button class="btn" data-close>Close</button></div>
+</dialog>
+
+<dialog id="settings-sheet" class="sheet">
+  <h2>Settings</h2>
+  <label>Fuel tank capacity (L) <input type="number" id="set-tank" min="10" max="150" step="1"></label>
+  <label>Redline (rpm) <input type="number" id="set-redline" min="3000" max="12000" step="100"></label>
+  <label>Coolant warning (°C) <input type="number" id="set-coolant" min="80" max="130" step="1"></label>
+  <label>Engine displacement (L), for airflow / fuel / power estimates <input type="number" id="set-disp" min="0.5" max="8" step="0.1"></label>
+  <label>Volumetric efficiency (0.5–1.0) <input type="number" id="set-ve" min="0.5" max="1" step="0.05"></label>
+  <label>Peak torque (Nm), fallback when no intake pressure <input type="number" id="set-torque" min="50" max="1500" step="5"></label>
+  <label>Idle throttle limit (%) <input type="number" id="set-idle" min="0" max="50" step="1"></label>
+  <label class="check"><input type="checkbox" id="set-keep-awake" checked> Keep screen awake while connected</label>
+  <h3>Drive data</h3>
+  <p class="muted small">The map and road data work without accounts. Each provider below receives your position while it is enabled.</p>
+  <label class="check"><input type="checkbox" id="set-weather"> Rain ahead from Open-Meteo (free, sends sampled points up to 50 km ahead)</label>
+  <label>TomTom API key, for roadworks / incidents and posted speed limits <input type="password" id="set-tomtom" autocomplete="off" placeholder="optional"></label>
+  <div class="row"><span class="muted small" id="pack-status">Region pack: not loaded</span><span class="spacer"></span><button class="btn" id="pack-refresh">Refresh pack</button></div>
+  <h3>Vehicle</h3>
+  <dl class="kv" id="vehicle-info"></dl>
+  <h3>Debug <span class="muted" id="debug-meta"></span></h3>
+  <pre class="debug" id="debug-log">—</pre>
+  <div class="row">
+    <button class="btn" id="sensors-btn">All sensors</button>
+    <a class="btn ghost" href="?mock=1&scenario=drive">Demo</a>
+    <span class="spacer"></span>
+    <button class="btn" data-close>Done</button>
+  </div>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+// Airflow, fuel flow, economy, power and manifold vacuum estimated from standard PIDs (no MAF on this car). Pure.
+const R_AIR = 287.05;            // J/(kg·K)
+const KELVIN = 273.15;
+const STOICH_AFR = 14.7;
+const FUEL_DENSITY_G_PER_L = 745; // petrol
+const HP_PER_G_S = 1.32;         // rule of thumb for petrol engines: ~1.32 hp per g/s of air
+const W_PER_HP = 745.7;
+const MIN_ECONOMY_KMH = 5;
+const MIN_TORQUE_RPM = 300;
+
+/** Speed-density mass airflow in g/s: MAP (kPa), intake temp (°C), displacement (L), volumetric efficiency 0–1. */
+export function estimateAirflow({ map, iat, rpm, disp, ve }) {
+  if (map == null || iat == null || rpm == null || !disp || !ve) return null;
+  const kgPerIntake = (map * 1000 * (disp / 1000)) / (R_AIR * (iat + KELVIN)) * ve;
+  return kgPerIntake * (rpm / 120) * 1000;
+}
+
+export const fuelFlowLh = (airflowGs, lambda = 1) =>
+  airflowGs == null ? null : (airflowGs / (STOICH_AFR * (lambda || 1))) * 3600 / FUEL_DENSITY_G_PER_L;
+
+export const economyL100 = (flowLh, speedKmh) =>
+  flowLh == null || speedKmh == null || speedKmh < MIN_ECONOMY_KMH ? null : (flowLh / speedKmh) * 100;
+
+export const powerHp = (airflowGs) => (airflowGs == null ? null : airflowGs * HP_PER_G_S);
+
+export const torqueNm = (hp, rpm) =>
+  hp == null || rpm == null || rpm < MIN_TORQUE_RPM ? null : (hp * W_PER_HP) / ((rpm * 2 * Math.PI) / 60);
+
+export const boostBar = (map, baro) => (map == null || baro == null ? null : (map - baro) / 100);
+
+/** Manifold vacuum in kPa (barometric minus intake pressure), floored at 0. */
+export const vacuumKpa = (map, baro) => (map == null || baro == null ? null : Math.max(0, baro - map));

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#333;font:12px sans-serif;color:#aaa">
+<div style="padding:6px 8px">
+  <a href="?p=s25l" style="color:#9cf">S25 landscape 832×384</a> ·
+  <a href="?p=s25l-chrome" style="color:#9cf">with Chrome bar 832×300</a> ·
+  <a href="?p=s25p" style="color:#9cf">portrait 384×740</a> ·
+  <a href="?p=s25p&q=mock=1%26scenario=idle" style="color:#9cf">portrait idle</a>
+  <span id="info"></span>
+</div>
+<iframe id="f" style="border:0;display:block"></iframe>
+<script>
+  const PRESETS = { s25l: [832, 384], "s25l-chrome": [832, 300], s25p: [384, 740] };
+  const q = new URLSearchParams(location.search);
+  const f = document.getElementById("f");
+  const [pw, ph] = PRESETS[q.get("p")] ?? [];
+  f.width = q.get("w") || pw || 832; f.height = q.get("h") || ph || 384;
+  f.src = "../index.html?" + (q.get("q") || "mock=1&scenario=drive");
+  document.getElementById("info").textContent = ` — ${f.width}×${f.height}`;
+</script></body></html>
