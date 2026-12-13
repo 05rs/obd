@@ -39,7 +39,7 @@ class BridgeService : Service() {
         @Volatile var status: String = "Stopped"
         @Volatile var running: Boolean = false
         var onStatus: ((String) -> Unit)? = null
-        private fun setStatus(s: String) { status = s; onStatus?.invoke(s) }
+        private fun publish(s: String) { status = s; onStatus?.invoke(s) }
     }
 
     private var server: Server? = null
@@ -51,7 +51,7 @@ class BridgeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         val mac = intent?.getStringExtra(EXTRA_MAC) ?: getSharedPreferences("bridge", MODE_PRIVATE).getString("mac", null)
-        if (mac == null) { setStatus("No adapter chosen"); stopSelf(); return START_NOT_STICKY }
+        if (mac == null) { publish("No adapter chosen"); stopSelf(); return START_NOT_STICKY }
         createChannel()
         startInForeground("Starting…")
         if (!running) {
@@ -65,19 +65,19 @@ class BridgeService : Service() {
         try {
             server = Server(InetSocketAddress("127.0.0.1", PORT)).also { it.isReuseAddr = true; it.start() }
         } catch (e: Exception) {
-            setStatus("Cannot listen on port $PORT: ${e.message}"); running = false; stopSelf(); return
+            publish("Cannot listen on port $PORT: ${e.message}"); running = false; stopSelf(); return
         }
         while (running) {
             try {
-                setStatus("Connecting to adapter…"); notify("Connecting to adapter…")
+                publish("Connecting to adapter…"); notify("Connecting to adapter…")
                 socket = connectBluetooth(mac)
-                setStatus("Adapter connected · web app: ws://127.0.0.1:$PORT"); notify("Connected · bridge on port $PORT")
+                publish("Adapter connected · web app: ws://127.0.0.1:$PORT"); notify("Connected · bridge on port $PORT")
                 pump(socket!!)
             } catch (e: Exception) {
                 closeBluetooth()
                 server?.connections?.forEach { it.close(1011, "adapter disconnected") }
                 if (!running) break
-                setStatus("Bluetooth: ${e.message ?: "disconnected"} · retrying"); notify("Adapter disconnected · retrying")
+                publish("Bluetooth: ${e.message ?: "disconnected"} · retrying"); notify("Adapter disconnected · retrying")
                 SystemClock.sleep(RECONNECT_MS)
             }
         }
@@ -125,16 +125,16 @@ class BridgeService : Service() {
         closeBluetooth()
         try { server?.stop(500) } catch (_: Exception) {}
         server = null
-        setStatus("Stopped")
+        publish("Stopped")
         super.onDestroy()
     }
 
     inner class Server(addr: InetSocketAddress) : WebSocketServer(addr) {
-        override fun onOpen(conn: WebSocket, handshake: ClientHandshake) { setStatus("Web app connected · adapter ${if (socket != null) "up" else "down"}") }
-        override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) { setStatus("Web app disconnected · bridge on port $PORT") }
+        override fun onOpen(conn: WebSocket, handshake: ClientHandshake) { publish("Web app connected · adapter ${if (socket != null) "up" else "down"}") }
+        override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) { publish("Web app disconnected · bridge on port $PORT") }
         override fun onMessage(conn: WebSocket, message: String) { writeToAdapter(message.toByteArray(Charsets.ISO_8859_1)) }
         override fun onMessage(conn: WebSocket, message: ByteBuffer) { val b = ByteArray(message.remaining()); message.get(b); writeToAdapter(b) }
-        override fun onError(conn: WebSocket?, ex: Exception) { setStatus("WebSocket: ${ex.message}") }
+        override fun onError(conn: WebSocket?, ex: Exception) { publish("WebSocket: ${ex.message}") }
         override fun onStart() { connectionLostTimeout = 0 }
     }
 
