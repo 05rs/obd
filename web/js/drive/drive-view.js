@@ -162,7 +162,7 @@ export class DriveView {
     this.alertState = r.state;
     if (r.alert) this.spoken = this.speech.speak(r.alert.speech);
     const active = activeAlert(this.alertState, rows, ctx);
-    const right = { off: "Voice off", blocked: "Tap the screen to enable voice", spoken: "Voice alert played", unsupported: "No speech on this device" }[this.spoken] ?? "";
+    const right = { off: "Voice off", blocked: "Tap the screen to enable voice", spoken: "Voice alert played", ducked: "Voice alert played (music ducked)", unsupported: "No speech on this device" }[this.spoken] ?? "";
     this.dash.setFooterOverride(active ? { level: active.level === "warn" ? "warn" : "info", title: active.title, body: active.body, progress: active.progress, right } : null);
   }
 

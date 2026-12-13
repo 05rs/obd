@@ -75,6 +75,9 @@ Profile record; native apps get around it by opening RFCOMM channel 1 directly, 
 app in `bridge/` does that and serves the adapter on `ws://127.0.0.1:8765`. Install it from the repo's **bridge-latest**
 release, start it, then set Settings → **Adapter connection → OBD Bridge app** and tap Connect. See `bridge/README.md`.
 
+When the connection runs through the bridge, spoken alerts are produced by the bridge app itself as navigation guidance,
+so Android lowers music from other apps while the alert plays and restores it afterwards. Browser speech is the fallback.
+
 ## Troubleshooting
 
 - **"Web Serial is not available"**: not Chrome, Chrome older than 138, or the page is not served over HTTPS.

@@ -45,6 +45,7 @@ class BridgeService : Service() {
     private var server: Server? = null
     private var socket: BluetoothSocket? = null
     private var worker: Thread? = null
+    private var speaker: Speaker? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,6 +55,7 @@ class BridgeService : Service() {
         if (mac == null) { publish("No adapter chosen"); stopSelf(); return START_NOT_STICKY }
         createChannel()
         startInForeground("Starting…")
+        if (speaker == null) speaker = Speaker(this) { s -> publish(s) }
         if (!running) {
             running = true
             worker = thread(name = "obd-bridge") { loop(mac) }
@@ -118,10 +120,18 @@ class BridgeService : Service() {
         try { socket?.outputStream?.apply { write(bytes); flush() } } catch (e: IOException) { closeBluetooth() }
     }
 
+    /** Accepts {"speak":"text"}; anything else is ignored. */
+    private fun speakJson(message: String) {
+        val m = Regex("\"speak\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(message) ?: return
+        val text = m.groupValues[1].replace("\\\"", "\"").replace("\\n", " ")
+        if (text.isNotBlank()) speaker?.speak(text)
+    }
+
     private fun closeBluetooth() { try { socket?.close() } catch (_: IOException) {}; socket = null }
 
     override fun onDestroy() {
         running = false
+        speaker?.shutdown(); speaker = null
         closeBluetooth()
         try { server?.stop(500) } catch (_: Exception) {}
         server = null
@@ -129,10 +139,23 @@ class BridgeService : Service() {
         super.onDestroy()
     }
 
+    /** Two endpoints on the same port: "/" pipes bytes to the adapter, "/tts" takes {"speak":"..."} and ducks music while speaking. */
     inner class Server(addr: InetSocketAddress) : WebSocketServer(addr) {
-        override fun onOpen(conn: WebSocket, handshake: ClientHandshake) { publish("Web app connected · adapter ${if (socket != null) "up" else "down"}") }
-        override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) { publish("Web app disconnected · bridge on port $PORT") }
-        override fun onMessage(conn: WebSocket, message: String) { writeToAdapter(message.toByteArray(Charsets.ISO_8859_1)) }
+        private val ttsClients = java.util.Collections.synchronizedSet(mutableSetOf<WebSocket>())
+        private fun isTts(conn: WebSocket) = ttsClients.contains(conn)
+        override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
+            if (handshake.resourceDescriptor.startsWith("/tts")) { ttsClients.add(conn); return }
+            publish("Web app connected · adapter ${if (socket != null) "up" else "down"}")
+        }
+        override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {
+            if (ttsClients.remove(conn)) return
+            publish("Web app disconnected · bridge on port $PORT")
+        }
+        override fun onMessage(conn: WebSocket, message: String) {
+            if (isTts(conn)) { speakJson(message); conn.send("{\"ok\":true}"); return }
+            writeToAdapter(message.toByteArray(Charsets.ISO_8859_1))
+        }
+        override fun broadcast(data: ByteArray) { synchronized(connections) { connections.filter { !isTts(it) && it.isOpen }.forEach { it.send(data) } } }
         override fun onMessage(conn: WebSocket, message: ByteBuffer) { val b = ByteArray(message.remaining()); message.get(b); writeToAdapter(b) }
         override fun onError(conn: WebSocket?, ex: Exception) { publish("WebSocket: ${ex.message}") }
         override fun onStart() { connectionLostTimeout = 0 }

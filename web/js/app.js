@@ -7,7 +7,7 @@ import { Dashboard } from "./ui.js";
 import * as Settings from "./settings.js";
 import { fmtClock } from "./format.js";
 import { DriveView } from "./drive/drive-view.js";
-import { Speech } from "./drive/speech.js";
+import { Speech, BridgeVoice } from "./drive/speech.js";
 import { BrowserGps, FakeGps } from "./drive/gps.js";
 import { demoPack, demoTrack, trackFromPack } from "./drive/fake-drive.js";
 import { ensurePack, packSummary } from "./drive/pack.js";
@@ -22,7 +22,7 @@ let settings = Settings.load();
 let link = null, poller = null, wakeLock = null, sessionId = 0;
 const dash = new Dashboard(settings);
 dash.onTileTap = (spec) => dash.openSpark(spec);
-const speech = new Speech({ enabled: settings.voice });
+const speech = new Speech({ enabled: settings.voice, bridge: new BridgeVoice() });
 const drive = new DriveView({ root: $("drive"), settings, speech, dash });
 let pack = null;
 drive.onStatus = ({ gps, gpsError, mapError, providerError }) => {
@@ -58,6 +58,7 @@ async function connect() {
     setLink("busy", "Connecting…"); hint(null);
     const transport = await makeTransport();
     link = new ElmLink(transport);
+    speech.setBridgeMode(transport instanceof BridgeTransport);
     link.onDrop = () => { if (session === sessionId) onDrop("Connection lost"); };
     transport.onError = () => { if (session === sessionId) onDrop("Bluetooth link dropped"); };
     await link.open();
@@ -88,6 +89,7 @@ async function connect() {
 async function teardown() {
   sessionId++;
   drive.stop();
+  speech.setBridgeMode(false);
   dash.setFooterOverride(null);
   poller?.stop(); poller = null;
   try { await link?.close(); } catch { /* already closed */ }
