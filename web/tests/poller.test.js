@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ElmLink } from "../js/elm.js";
 import { FakeElmTransport } from "../js/fake-elm.js";
-import { Poller, planCycle } from "../js/poller.js";
+import { Poller, planCycle, planTiered } from "../js/poller.js";
 
 async function fordLink(opts = {}) {
   const t = new FakeElmTransport({ maxBatch: 2, ...opts });
@@ -16,6 +16,13 @@ test("planCycle: fast every cycle, slow rotates", () => {
   assert.deepEqual(planCycle(["0C", "0D"], ["05", "2F", "46"], 0, 2), ["0C", "0D", "05", "2F"]);
   assert.deepEqual(planCycle(["0C", "0D"], ["05", "2F", "46"], 1, 2), ["0C", "0D", "46", "05"]);
   assert.deepEqual(planCycle(["0C"], [], 3, 2), ["0C"]);
+});
+
+test("planTiered: priority every cycle, medium and slow rotate independently", () => {
+  const opts = { mediumPerCycle: 2, slowPerCycle: 1 };
+  assert.deepEqual(planTiered(["0C", "0D"], ["04", "11", "0B"], ["05", "2F"], 0, opts), ["0C", "0D", "04", "11", "05"]);
+  assert.deepEqual(planTiered(["0C", "0D"], ["04", "11", "0B"], ["05", "2F"], 1, opts), ["0C", "0D", "0B", "04", "2F"]);
+  assert.deepEqual(planTiered(["0C"], [], [], 5, opts), ["0C"]);
 });
 
 test("start discovers Ford set, VIN, settles batch at 2, hides excluded pids", async () => {
@@ -33,8 +40,9 @@ test("poll yields fast values, MIL from advertised set, requests ≤2 pids", asy
   const p = new Poller(link, { hidden: ["0D"] });
   await p.start();
   const n = t.log.length;
-  const snap = await p.pollOnce();
+  let snap = await p.pollOnce();
   assert.ok(snap.values.RPM > 700);
+  for (let i = 0; i < 4; i++) snap = await p.pollOnce();   // medium PIDs rotate in over a few cycles
   assert.ok(snap.values.ENGINE_LOAD != null && snap.values.THROTTLE_POS != null);
   assert.equal(snap.mil, false);
   assert.equal(snap.dtcCount, 0);

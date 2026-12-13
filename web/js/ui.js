@@ -6,7 +6,7 @@ import { SPEC_BY_PID } from "./pids.js";
 import { statusFor } from "./settings.js";
 import { derive } from "./derive.js";
 import { litMap } from "./relevance.js";
-import { footerMessage } from "./alerts.js";
+import { footerMessage, idleVacuumThreshold } from "./alerts.js";
 import { renderSensors } from "./sensors-sheet.js";
 import { INITIAL_COOLANT, coolantStep, coolantReport } from "./coolant.js";
 import { INITIAL_BATTERY, batteryStep, batteryReport } from "./battery.js";
@@ -36,7 +36,7 @@ export class Dashboard {
     this.coolantState = INITIAL_COOLANT; this.batteryState = INITIAL_BATTERY;
     this.tripState = INITIAL_TRIP; this.gearState = INITIAL_GEAR;
     this.derivedHistory = {};
-    this.lastTrip = null; this.lastTs = null; this.analysis = null;
+    this.lastTrip = null; this.lastTs = null; this.analysis = null; this.vacLowSince = null;
   }
 
   build(supportedPids) {
@@ -69,7 +69,8 @@ export class Dashboard {
     const v = snap.values, s = this.settings, ts = snap.ts ?? Date.now();
     const a = ts === this.lastTs && this.analysis ? this.analysis : this.analyse(v, s, ts, history);
     const { coolant, battery, air, trip, gear, tankL, rangeKm } = a;
-    const d = { ...derive(snap, history, s), coolant, battery, trip: { ...trip, rangeKm } };
+    const base = derive(snap, history, s);
+    const d = { ...base, coolant, battery, trip: { ...trip, rangeKm }, vacuum: this.trackVacuum(v, base, ts) };
     const lit = litMap(snap, d, s);
     this.cluster.update({ speed: v.SPEED, gear, rpm: v.RPM, throttle: v.THROTTLE_POS, pedal: v.ACCELERATOR_POS_D,
       accelG: v.SPEED == null ? null : trip.accelG, best100s: trip.best100s, rpmStatus: statusFor("RPM", v.RPM, s) });
@@ -101,6 +102,15 @@ export class Dashboard {
     const rangeKm = tankL != null && trip.tripAvgL100 ? (tankL / trip.tripAvgL100) * 100 : null;
     this.analysis = { coolant, battery, air, trip, gear, tankL, rangeKm };
     return this.analysis;
+  }
+
+  /** How long idle vacuum has stayed below the (load-aware) threshold; resets when it recovers or we drive off. */
+  trackVacuum(v, d, ts) {
+    const vac = vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE);
+    const low = d.idle?.kind === "idle" && vac != null && vac < idleVacuumThreshold(v.ENGINE_LOAD);
+    if (!low) { this.vacLowSince = null; return { lowForMs: 0 }; }
+    if (this.vacLowSince == null) this.vacLowSince = ts;
+    return { lowForMs: ts - this.vacLowSince };
   }
 
   analyseCoolant(v, ts, settings) {

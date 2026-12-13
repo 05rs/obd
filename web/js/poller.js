@@ -2,7 +2,9 @@
 import { PID_SPECS, SPEC_BY_PID, decodePayload, discoverSupported, parseDtcs, parseMilStatus, parseMonitors, parseVin } from "./pids.js";
 
 export const BATCH_LADDER = [6, 3, 2];
-const DEFAULTS = { hidden: [], slowPerCycle: 3, historyLen: 300, batchHint: null, probeTimeoutMs: 1500, statusEvery: 8 };
+const DEFAULTS = { hidden: [], slowPerCycle: 1, mediumPerCycle: null, historyLen: 300, batchHint: null, probeTimeoutMs: 1500, statusEvery: 8 };
+/** Always polled, every cycle: engine speed and road speed drive the dial, the gear estimate and the trip. */
+export const PRIORITY_PIDS = Object.freeze(["0C", "0D"]);
 const RATE_ALPHA = 0.2;
 
 export function planCycle(fast, slow, cycle, slowPerCycle) {
@@ -13,6 +15,12 @@ export function planCycle(fast, slow, cycle, slowPerCycle) {
 }
 
 const nonNull = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v != null));
+/** Priority PIDs every cycle, `mediumPerCycle` of the other fast PIDs and `slowPerCycle` slow PIDs in rotation. */
+export function planTiered(priority, medium, slow, cycle, { mediumPerCycle, slowPerCycle }) {
+  const rotate = (list, n) => { if (!list.length || n <= 0) return []; const k = Math.min(n, list.length), start = (cycle * k) % list.length; return Array.from({ length: k }, (_, i) => list[(start + i) % list.length]); };
+  return [...priority, ...rotate(medium, mediumPerCycle), ...rotate(slow, slowPerCycle)];
+}
+
 const chunks = (arr, size) => Array.from({ length: Math.ceil(arr.length / size) }, (_, i) => arr.slice(i * size, i * size + size));
 
 export function parseVoltage(reply) {
@@ -80,10 +88,12 @@ export class Poller {
 
   async pollOnce() {
     const t0 = Date.now();
-    const fast = this.supported.filter((p) => SPEC_BY_PID[p].fast);
+    const priority = PRIORITY_PIDS.filter((p) => this.supported.includes(p));
+    const medium = this.supported.filter((p) => SPEC_BY_PID[p].fast && !priority.includes(p));
     const slow = this.supported.filter((p) => !SPEC_BY_PID[p].fast);
     const statusCycle = this._cycle % this.opts.statusEvery === 0;
-    const pids = planCycle(fast, slow, this._cycle++, this.opts.slowPerCycle);
+    const mediumPerCycle = this.opts.mediumPerCycle ?? Math.max(1, this.batchSize);   // one extra request per cycle
+    const pids = planTiered(priority, medium, slow, this._cycle++, { mediumPerCycle, slowPerCycle: this.opts.slowPerCycle });
     const raw = await this._query(pids);
     const values = Object.fromEntries(Object.entries(raw).map(([p, v]) => [SPEC_BY_PID[p].name, v]));
     const status = statusCycle ? nonNull(await this._status()) : {};

@@ -2,7 +2,10 @@
 import { statusFor } from "./settings.js";
 import { vacuumKpa } from "./airflow.js";
 
-const TRIM_LIMIT_PCT = 10, LOW_FUEL_PCT = 10, WEAK_CRANK_V = 9.6, LOW_IDLE_VACUUM_KPA = 45, WARM_C = 70;
+const TRIM_LIMIT_PCT = 10, LOW_FUEL_PCT = 10, WEAK_CRANK_V = 9.6, WARM_C = 70;
+export const LOW_IDLE_VACUUM_KPA = 45, LOW_IDLE_VACUUM_LOADED_KPA = 32, ACCESSORY_LOAD_PCT = 35, VACUUM_PERSIST_MS = 30_000;
+/** Idle vacuum threshold: the AC compressor or a charging alternator opens the throttle and lowers vacuum by 10–15 kPa. */
+export const idleVacuumThreshold = (loadPct) => ((loadPct ?? 0) > ACCESSORY_LOAD_PCT ? LOW_IDLE_VACUUM_LOADED_KPA : LOW_IDLE_VACUUM_KPA);
 const bad = (st) => st === "warn" || st === "crit";
 const msg = (level, title, body, tile) => Object.freeze({ level, title, body, tile });
 const r0 = (x) => Math.round(x);
@@ -30,8 +33,11 @@ export function footerMessage(snap, d, s) {
   if (Math.abs(v.SHORT_FUEL_TRIM_1 ?? 0) > TRIM_LIMIT_PCT)
     return msg("warn", "Fuel trim", `Short-term trim ${signed(v.SHORT_FUEL_TRIM_1)} %. Mixture is being corrected hard.`, "SHORT_TRIM");
   const vac = vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE);
-  if (d.idle?.kind === "idle" && vac != null && vac < LOW_IDLE_VACUUM_KPA && (v.COOLANT_TEMP ?? 0) >= WARM_C)
-    return msg("warn", "Low idle vacuum", `${r0(vac)} kPa at a warm idle, normal is 55 to 70. Possible intake or vacuum-hose leak.`, "VACUUM");
+  const vacLow = d.idle?.kind === "idle" && vac != null && vac < idleVacuumThreshold(v.ENGINE_LOAD) && (v.COOLANT_TEMP ?? 0) >= WARM_C;
+  if (vacLow && (d.vacuum?.lowForMs ?? 0) >= VACUUM_PERSIST_MS) {
+    const loaded = (v.ENGINE_LOAD ?? 0) > ACCESSORY_LOAD_PCT;
+    return msg("warn", "Low idle vacuum", `${r0(vac)} kPa at a warm idle for ${Math.round(d.vacuum.lowForMs / 1000)} s${loaded ? " even allowing for AC/alternator load" : ", normal is 55 to 70"}. Possible intake or vacuum-hose leak.`, "VACUUM");
+  }
   if (v.FUEL_LEVEL != null && v.FUEL_LEVEL < LOW_FUEL_PCT)
     return msg("warn", "Low fuel", `${r0(v.FUEL_LEVEL)} % left, about ${((v.FUEL_LEVEL / 100) * s.tankL).toFixed(1)} L.`, "TANK");
   if (d.off) {

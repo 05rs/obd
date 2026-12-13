@@ -1,6 +1,7 @@
 // How each tile key is filled from the update context {v, s, d, air, trip, gear, tankL, rangeKm}. Pure functions.
 import { statusFor } from "./settings.js";
 import { signed } from "./format.js";
+import { idleVacuumThreshold, ACCESSORY_LOAD_PCT } from "./alerts.js";
 
 const CHARGE_TEXT = { charging: "charging", regulated: "regulated", weak: "weak charge", none: "not charging", over: "overcharging", off: "engine off" };
 const r0 = (x) => Math.round(x);
@@ -11,8 +12,12 @@ export const TILE_UPDATERS = Object.freeze({
   CATALYST: ({ v, s }) => ({ value: v.CATALYST_TEMP_B1S1, status: statusFor("CATALYST_TEMP_B1S1", v.CATALYST_TEMP_B1S1, s) }),
   LOAD: ({ v, s }) => ({ value: v.ENGINE_LOAD, status: statusFor("ENGINE_LOAD", v.ENGINE_LOAD, s) }),
   TIMING: ({ v }) => ({ value: v.TIMING_ADVANCE }),
-  VACUUM: ({ air, d, v }) => ({ value: air.vacuum, status: air.vacuum == null ? null : d.idle?.kind === "idle" && (v.COOLANT_TEMP ?? 0) >= 70 && air.vacuum < 45 ? "warn" : "ok",
-    sub: air.vacuum == null ? "" : d.idle?.kind === "idle" ? (air.vacuum >= 55 ? "idle · normal" : air.vacuum >= 45 ? "idle · slightly low" : "idle · low") : d.off ? "" : "manifold" }),
+  VACUUM: ({ air, d, v }) => {
+    const idle = d.idle?.kind === "idle", loaded = (v.ENGINE_LOAD ?? 0) > ACCESSORY_LOAD_PCT, thr = idleVacuumThreshold(v.ENGINE_LOAD);
+    const persistent = (d.vacuum?.lowForMs ?? 0) >= 30_000;
+    const sub = air.vacuum == null ? "" : !idle ? (d.off ? "" : "manifold") : air.vacuum >= 55 ? "idle · normal" : air.vacuum >= thr ? (loaded ? "idle · ok for AC/load" : "idle · slightly low") : "idle · low";
+    return { value: air.vacuum, status: air.vacuum == null ? null : idle && (v.COOLANT_TEMP ?? 0) >= 70 && air.vacuum < thr && persistent ? "warn" : "ok", sub };
+  },
   ECONOMY: ({ air, v }) => ({ value: air.economy, sub: air.economy == null ? (v.SPEED != null && v.SPEED < 5 ? "idle" : "") : "" }),
   TRIP_AVG: ({ trip }) => ({ value: trip.tripAvgL100, sub: trip.tripAvgL100 != null ? `over ${trip.distanceKm.toFixed(1)} km` : "needs 0.5 km" }),
   FUEL_FLOW: ({ air, trip }) => ({ value: air.fuelLh, sub: trip.idleFlowLh != null ? `idle ${trip.idleFlowLh.toFixed(1)} L/h` : "" }),

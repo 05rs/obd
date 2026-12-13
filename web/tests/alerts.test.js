@@ -56,14 +56,20 @@ test("coolant analysis warnings surface as amber", () => {
   assert.deepEqual([m.level, m.title, m.body, m.tile], ["warn", "Stuck-open thermostat?", "68 °C after 15 min", "COOLANT"]);
 });
 
-test("low vacuum at a warm idle hints at an intake leak", () => {
-  const idle = { ...cruise, RPM: 820, SPEED: 0, THROTTLE_POS: 10, INTAKE_PRESSURE: 62, BAROMETRIC_PRESSURE: 98 };
-  let { snap, d } = mk(idle);
-  let m = footerMessage(snap, d, S);
+test("low vacuum at a warm idle hints at an intake leak only when persistent and not explained by accessory load", () => {
+  const idle = { ...cruise, RPM: 820, SPEED: 0, THROTTLE_POS: 10, ENGINE_LOAD: 25, INTAKE_PRESSURE: 62, BAROMETRIC_PRESSURE: 98 };
+  const withVac = (r, lowForMs) => ({ ...r.d, vacuum: { lowForMs } });
+  let r = mk(idle);
+  assert.equal(footerMessage(r.snap, withVac(r, 5000), S).level, "ok", "a few seconds low is ignored");
+  let m = footerMessage(r.snap, withVac(r, 40_000), S);
   assert.deepEqual([m.level, m.title, m.tile], ["warn", "Low idle vacuum", "VACUUM"]);
-  assert.match(m.body, /36 kPa/);
-  ({ snap, d } = mk({ ...idle, INTAKE_PRESSURE: 32 }));
-  assert.equal(footerMessage(snap, d, S).level, "ok");
-  ({ snap, d } = mk({ ...idle, COOLANT_TEMP: 50 }));
-  assert.equal(footerMessage(snap, d, S).title, "Warming up", "cold idle is not judged");
+  assert.match(m.body, /36 kPa .* 40 s, normal is 55 to 70/);
+  r = mk({ ...idle, ENGINE_LOAD: 42, INTAKE_PRESSURE: 58 });   // AC on: 40 kPa vacuum with 42 % load is normal
+  assert.equal(footerMessage(r.snap, withVac(r, 60_000), S).level, "ok");
+  r = mk({ ...idle, ENGINE_LOAD: 42, INTAKE_PRESSURE: 70 });   // 28 kPa even with load: still suspicious
+  assert.match(footerMessage(r.snap, withVac(r, 60_000), S).body, /even allowing for AC/);
+  r = mk({ ...idle, INTAKE_PRESSURE: 32 });
+  assert.equal(footerMessage(r.snap, withVac(r, 60_000), S).level, "ok");
+  r = mk({ ...idle, COOLANT_TEMP: 50 });
+  assert.equal(footerMessage(r.snap, withVac(r, 60_000), S).title, "Warming up", "cold idle is not judged");
 });

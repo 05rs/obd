@@ -1,7 +1,7 @@
 // ELM327 link over an abstract transport: one command in flight, framed on the '>' prompt.
 // Transports: WebSerialTransport (Chrome Android ≥138, Bluetooth RFCOMM) or FakeElmTransport.
 
-export const INIT_COMMANDS = ["ATZ", "ATE0", "ATL0", "ATH0", "ATAT1", "ATST64", "ATSP0"];
+export const INIT_COMMANDS = ["ATZ", "ATE0", "ATL0", "ATH0", "ATAT2", "ATST32", "ATSP0"];
 export const SPP_UUID = "00001101-0000-1000-8000-00805f9b34fb";
 const DEFAULT_TIMEOUT_MS = 4000;
 
