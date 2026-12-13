@@ -8,6 +8,7 @@ import { derive } from "./derive.js";
 import { litMap } from "./relevance.js";
 import { footerMessage, idleVacuumThreshold } from "./alerts.js";
 import { renderSensors } from "./sensors-sheet.js";
+import { BigView } from "./big-view.js";
 import { INITIAL_COOLANT, coolantStep, coolantReport } from "./coolant.js";
 import { INITIAL_BATTERY, batteryStep, batteryReport } from "./battery.js";
 import { INITIAL_TRIP, tripStep, tripReport } from "./trip.js";
@@ -44,6 +45,7 @@ export class Dashboard {
     const s = this.settings;
     this.cluster = new SpeedCluster(s);
     $("speed").replaceChildren(this.cluster.el);
+    this.big = new BigView($("big"), s);
     const grid = $("grid");
     grid.replaceChildren();
     this.tiles = {};
@@ -79,6 +81,7 @@ export class Dashboard {
       const u = TILE_UPDATERS[key]?.(ctx);
       if (u) tile.update({ ...u, lit: lit[key] ?? true });
     }
+    this.big?.update(ctx, lit);
     if (ts !== this.lastTs) this.recordDerived(ts, ctx);
     this.lastTs = ts;
     this.lastCtx = ctx;

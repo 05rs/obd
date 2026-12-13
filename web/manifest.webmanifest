@@ -4,7 +4,7 @@
   "description": "Live engine dashboard from an ELM327 Bluetooth adapter",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "any",
   "background_color": "#0f1115",
   "theme_color": "#0f1115",

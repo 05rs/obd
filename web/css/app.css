@@ -4,7 +4,7 @@
 :root {
   color-scheme: dark;
   --bg: #0b0d11; --surface: #14171d; --surface-2: #1f232c; --line: #262b35;
-  --text: #f2f4f8; --text-2: #9aa3b2; --muted: #6b7382;
+  --text: #f4f6fa; --text-2: #a9b2c1; --muted: #7c8595;
   --accent: #338ced; --good: #0aac23; --warn: #fbb315; --crit: #e0393b;
   --radius: 10px; --gap: 6px; --bar-h: 32px; --foot-h: 26px;
   --safe-t: env(safe-area-inset-top); --safe-b: env(safe-area-inset-bottom);
@@ -49,7 +49,7 @@ button, input, a.btn { font: inherit; }
 main { flex: 1; min-height: 0; display: grid; gap: var(--gap); padding: 0 6px; grid-template-columns: 31fr 69fr; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; min-width: 0; overflow: hidden; }
 footer { flex: none; height: var(--foot-h); margin: var(--gap) 6px 6px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--surface); display: flex; align-items: center; gap: 10px; font-size: 14px; white-space: nowrap; overflow: hidden; }
+  background: var(--surface); display: flex; align-items: center; gap: 10px; font-size: 15px; white-space: nowrap; overflow: hidden; }
 footer b { font-weight: 600; }
 footer #footer-body { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 footer .legend { margin-left: auto; color: var(--muted); font-size: 13px; }
@@ -86,7 +86,7 @@ footer[data-level="info"] b { color: var(--text-2); }
 .col-h { background: var(--surface); color: var(--muted); font-size: 11px; line-height: 13px; padding: 2px 10px 1px; }
 .tile { background: var(--surface); padding: 3px 10px 4px; display: flex; flex-direction: column; justify-content: space-between; gap: 0;
   min-height: 0; min-width: 0; container-type: size; cursor: pointer; transition: opacity .4s, filter .4s, background .3s; }
-.t-label { font-size: 12px; line-height: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-label { font-size: 12.5px; line-height: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-value { display: flex; align-items: baseline; gap: 5px; line-height: 1; white-space: nowrap; }
 .t-value b { font-size: 21px; line-height: 21px; font-weight: 600; letter-spacing: -.02em; }
 .t-value small { font-size: 11px; color: var(--text-2); }
@@ -144,8 +144,27 @@ footer[data-level="info"] b { color: var(--text-2); }
 .seg-switch button { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; padding: 0 10px; height: 28px; cursor: pointer; }
 .seg-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
 .stat.gps span { color: var(--muted); }
-main[data-view="drive"] #dash, main[data-view="dash"] #drive { display: none; }
+main:not([data-view="dash"]) #dash, main:not([data-view="drive"]) #drive, main:not([data-view="big"]) #big { display: none !important; }
 #dash { display: contents; }
+#big { display: grid; grid-template-columns: 38fr 62fr; gap: var(--gap); grid-column: 1 / -1; min-height: 0; }
+.big-left { display: grid; grid-template-rows: auto auto auto; align-content: start; padding: 6px 14px; row-gap: 6px; }
+.big-left .speed b { font-size: clamp(72px, 40vh, 150px); }
+.big-left .speed small { font-size: 20px; }
+.big-left .gear-box { width: 60px; height: 60px; font-size: 36px; }
+.big-left .rpm-row { font-size: 15px; } .big-left .rpm-val b { font-size: 26px; }
+.big-left .segments { height: 16px; }
+.big-tiles { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); }
+.tile.big { padding: 6px 14px 8px; }
+.tile.big .t-label { font-size: 15px; line-height: 17px; }
+.tile.big .t-value b { font-size: clamp(28px, 11vh, 44px); line-height: 1; }
+.tile.big .t-value small { font-size: 15px; }
+.tile.big .t-sub { font-size: 13px; line-height: 15px; }
+.tile.big .t-bar { height: 4px; }
+@media (orientation: portrait), (max-width: 639px) { #big { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } }
+
+/* Short viewports (status bar visible): drop column headers and sub-lines rather than clipping labels. */
+@media (max-height: 345px) { .col-h { display: none; } .col { grid-template-rows: repeat(5, minmax(0, 1fr)); } .t-sub { display: none; } .t-value b { font-size: 18px; } }
+.tile { overflow: hidden; }
 #drive { display: grid; grid-template-columns: 37fr 26fr 37fr; gap: var(--gap); grid-column: 1 / -1; min-height: 0; }
 footer { position: relative; }
 footer .progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--warn); border-radius: 0 2px 2px 0; transition: width .9s linear; }
@@ -199,3 +218,6 @@ footer[data-level="info"] .progress { background: var(--text-2); }
   #drive { grid-template-columns: 1fr; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
   #drive .drive-panel { display: none; }
 }
+
+/* Big view is for driving: keep dimmed tiles readable */
+.tile.big.dim { opacity: .62; filter: saturate(.5); }

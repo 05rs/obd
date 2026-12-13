@@ -1,5 +1,5 @@
 // Cache-first app shell so the installed app opens with no network (in the car).
-const VERSION = "obd-drive-v10";
+const VERSION = "obd-drive-v11";
 const TILES = "obd-drive-tiles-v1", TILE_LIMIT = 4000;
 const SHELL = ["./", "index.html", "css/app.css", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
   "fonts/barlow-semi-condensed-400.woff2", "fonts/barlow-semi-condensed-600.woff2",
@@ -7,7 +7,7 @@ const SHELL = ["./", "index.html", "css/app.css", "manifest.webmanifest", "icons
     "alerts", "tiles", "tile-map", "tile-updaters", "speed-cluster", "spark", "format", "sensors-sheet"].map((m) => `js/${m}.js`),
   ...["geo", "hazards", "curves", "limits", "drive-alerts", "matcher", "gps", "fake-drive", "speech", "pack", "map", "drive-view",
     "providers/osm", "providers/weather", "providers/tomtom", "providers/tolls"].map((m) => `js/drive/${m}.js`),
-  "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "js/version.js", "js/bridge-transport.js"];
+  "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "js/version.js", "js/bridge-transport.js", "js/big-view.js"];
 const isTile = (url) => url.hostname === "tiles.openfreemap.org";
 
 self.addEventListener("install", (e) => {

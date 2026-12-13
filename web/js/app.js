@@ -26,7 +26,7 @@ const speech = new Speech({ enabled: settings.voice, bridge: new BridgeVoice() }
 const drive = new DriveView({ root: $("drive"), settings, speech, dash });
 let pack = null;
 drive.onStatus = ({ gps, gpsError, mapError, providerError }) => {
-  if (mapError) { hint(`Map unavailable: ${mapError}`); return; }
+  if (mapError) { hint(/webgl/i.test(mapError) ? "Map unavailable on this device: WebGL is not available." : `Map unavailable: ${String(mapError).slice(0, 120)}`); return; }
   if (providerError) { hint(providerError); return; }
   const el = $("gps-stat");
   el.hidden = false;
@@ -76,6 +76,7 @@ async function connect() {
     poller.onSnapshot = (snap) => { dash.update(snap, poller.history); if (dash.lastCtx) drive.onObd(dash.lastCtx); renderStatus(snap); };
     poller.run(POLL_INTERVAL_MS).catch((err) => { if (session === sessionId) onDrop(err.message); });
     keepAwake(); // fire-and-forget: wake lock must never block the data loop
+    goFullscreen();
     startDrive().catch((err) => hint(`Drive view: ${err.message}`));
   } catch (err) {
     console.error(err);
@@ -166,6 +167,12 @@ function renderDebug() {
   $("debug-meta").textContent = poller?.latest.cycleMs != null ? `cycle ${poller.latest.cycleMs} ms` : "";
 }
 
+/** Needs the user gesture that started connect(); hides the Android status bar so the layout gets the full height. */
+function goFullscreen() {
+  if (!settings.fullscreen || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+  document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+
 async function keepAwake() {
   if (!settings.keepAwake || !("wakeLock" in navigator)) return;
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* denied */ }
@@ -234,6 +241,7 @@ function validNumber(input, n) {
 function fillSettings() {
   for (const [id, key] of FIELDS) $(id).value = settings[key];
   $("set-keep-awake").checked = settings.keepAwake;
+  $("set-fullscreen").checked = settings.fullscreen;
   $("set-weather").checked = settings.weather;
   $("set-adapter").value = settings.adapter;
   $("set-tomtom").value = settings.tomtomKey;
@@ -251,6 +259,7 @@ for (const [id, key] of FIELDS) {
   };
 }
 $("set-keep-awake").onchange = (e) => applySetting("keepAwake", e.target.checked);
+$("set-fullscreen").onchange = (e) => applySetting("fullscreen", e.target.checked);
 
 // ---- boot --------------------------------------------------------------------
 renderNight(); renderVoice(); setView(params.get("view") ?? settings.view);
