@@ -76,6 +76,12 @@
 
 <dialog id="settings-sheet" class="sheet">
   <h2>Settings</h2>
+  <label>Adapter connection
+    <select id="set-adapter">
+      <option value="serial">Bluetooth serial (Chrome picker)</option>
+      <option value="bridge">OBD Bridge app (ws://127.0.0.1:8765)</option>
+    </select></label>
+  <p class="muted small">Pick the bridge when Chrome's picker says "No compatible devices found": that adapter has no serial profile record. The bridge app opens it the way native OBD apps do.</p>
   <label>Fuel tank capacity (L) <input type="number" id="set-tank" min="10" max="150" step="1"></label>
   <label>Redline (rpm) <input type="number" id="set-redline" min="3000" max="12000" step="100"></label>
   <label>Coolant warning (°C) <input type="number" id="set-coolant" min="80" max="130" step="1"></label>

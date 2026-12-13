@@ -4,7 +4,7 @@ export const DEFAULTS = Object.freeze({
   tankL: 42, redline: 6500, coolantWarn: 105, keepAwake: true, batchHint: null,
   peakTorqueNm: 120, idleThrottle: 15, nightPanel: true, powerUnit: "hp",
   displacementL: 1.2, volumetricEff: 0.8, gears: 5,
-  view: "dash", voice: true, weather: false, tomtomKey: "", packId: "hr-dl-rj",
+  view: "dash", voice: true, weather: false, tomtomKey: "", packId: "hr-dl-rj", adapter: "serial",
 });
 
 export function load() {

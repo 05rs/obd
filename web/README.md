@@ -68,6 +68,13 @@ family of estimates), peak torque (fallback power estimate on cars without intak
 screen awake. Night panel is remembered from the header button. The Vehicle section shows VIN, adapter, protocol and
 the batch size that worked; Debug lists the last raw command/reply pairs.
 
+## Adapter has no serial profile? Use the OBD Bridge app
+
+Chrome's picker says "No compatible devices found" for many ELM327 clones because their firmware publishes no Serial Port
+Profile record; native apps get around it by opening RFCOMM channel 1 directly, which a browser cannot do. The companion
+app in `bridge/` does that and serves the adapter on `ws://127.0.0.1:8765`. Install it from the repo's **bridge-latest**
+release, start it, then set Settings → **Adapter connection → OBD Bridge app** and tap Connect. See `bridge/README.md`.
+
 ## Troubleshooting
 
 - **"Web Serial is not available"**: not Chrome, Chrome older than 138, or the page is not served over HTTPS.

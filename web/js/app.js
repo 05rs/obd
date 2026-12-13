@@ -1,5 +1,6 @@
 // App wiring: transport, connect/disconnect, header status, sheets, settings, wake lock.
 import { ElmLink, WebSerialTransport } from "./elm.js";
+import { BridgeTransport } from "./bridge-transport.js";
 import { FakeElmTransport } from "./fake-elm.js";
 import { Poller } from "./poller.js";
 import { Dashboard } from "./ui.js";
@@ -45,7 +46,8 @@ function hint(text) { const h = $("hint"); h.hidden = !text; h.textContent = tex
 
 async function makeTransport() {
   if (MOCK) return new FakeElmTransport({ maxBatch: 2, scenario: params.get("scenario") ?? "idle", latencyMs: 40 });
-  if (!WebSerialTransport.supported()) throw new Error("Web Serial is not available. Use Chrome ≥138 on Android over HTTPS.");
+  if (settings.adapter === "bridge") return new BridgeTransport();
+  if (!WebSerialTransport.supported()) throw new Error("Web Serial is not available. Use Chrome ≥138 on Android over HTTPS, or switch Settings → Adapter connection to the OBD Bridge app.");
   return (await WebSerialTransport.remembered()) ?? (await WebSerialTransport.request());
 }
 
@@ -128,7 +130,7 @@ function onDrop(msg) {
 
 function friendlyError(err) {
   const m = String(err?.message ?? err);
-  if (/No port selected|NotFoundError/i.test(m)) return "No adapter chosen. Pair \"OBDII\" in Android Bluetooth settings, then tap Connect and pick it.";
+  if (/No port selected|NotFoundError/i.test(m)) return "No adapter chosen. If the picker shows no devices, your adapter has no serial profile: install the OBD Bridge app and set Settings → Adapter connection to it.";
   if (/0100/.test(m)) return "Adapter answered but the car did not. Turn the ignition on, then tap Connect again.";
   if (/Failed to open|NetworkError|open/i.test(m)) return "Could not open the Bluetooth link. Is the adapter powered and paired? Is another app (Car Scanner) connected to it?";
   return m;
@@ -184,6 +186,7 @@ $("voice-btn").onclick = () => { settings = Settings.save(settings, { voice: !se
 document.addEventListener("pointerdown", () => speech.prime(false), { once: true, capture: true });
 function renderVoice() { $("voice-btn").setAttribute("aria-pressed", String(settings.voice)); $("voice-btn").querySelector(".ico").textContent = settings.voice ? "🔈" : "🔇"; }
 document.querySelectorAll("#view-switch button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$("set-adapter").onchange = (e) => { settings = Settings.save(settings, { adapter: e.target.value }); };
 $("set-weather").onchange = (e) => { settings = Settings.save(settings, { weather: e.target.checked }); drive.settings = settings; };
 $("set-tomtom").onchange = (e) => { settings = Settings.save(settings, { tomtomKey: e.target.value.trim() }); drive.settings = settings; };
 $("pack-refresh").onclick = async () => {
@@ -215,6 +218,7 @@ function fillSettings() {
   for (const [id, key] of FIELDS) $(id).value = settings[key];
   $("set-keep-awake").checked = settings.keepAwake;
   $("set-weather").checked = settings.weather;
+  $("set-adapter").value = settings.adapter;
   $("set-tomtom").value = settings.tomtomKey;
 }
 function applySetting(key, raw) {
@@ -242,5 +246,6 @@ async function renderVersion() {
 }
 if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 if (MOCK) { hint("Demo mode: simulated adapter and car."); connect(); }
-else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS.");
+else if (settings.adapter === "bridge") { /* user taps Connect once the bridge app is running */ }
+else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS, or use the OBD Bridge app (Settings → Adapter connection).");
 else WebSerialTransport.remembered().then((t) => { if (t) connect(); });
