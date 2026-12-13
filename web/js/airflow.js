@@ -40,3 +40,11 @@ export const boostBar = (map, baro) => (map == null || baro == null ? null : (ma
 
 /** Manifold vacuum in kPa (barometric minus intake pressure), floored at 0. */
 export const vacuumKpa = (map, baro) => (map == null || baro == null ? null : Math.max(0, baro - map));
+
+/** Airflow-based estimates from MAP, intake temperature, rpm and lambda: {airflowGs, fuelLh, economy, kmpl, hp, nm, vacuum}. */
+export function airflowBundle(v, s) {
+  const airflowGs = estimateAirflow({ map: v.INTAKE_PRESSURE, iat: v.INTAKE_TEMP, rpm: v.RPM, disp: s.displacementL, ve: s.volumetricEff, baro: v.BAROMETRIC_PRESSURE });
+  const fuelLh = fuelFlowLh(airflowGs, v.COMMANDED_EQUIV_RATIO ?? 1, s.fuelCal);
+  const hp = powerHp(airflowGs);
+  return { airflowGs, fuelLh, economy: economyL100(fuelLh, v.SPEED), kmpl: economyKmpl(fuelLh, v.SPEED), hp, nm: torqueNm(hp, v.RPM), vacuum: vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE) };
+}

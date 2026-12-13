@@ -4,17 +4,13 @@ import { SpeedCluster } from "./speed-cluster.js";
 import { COLUMNS, PORTRAIT_KEYS, resolveSlot } from "./tile-map.js";
 import { SPEC_BY_PID } from "./pids.js";
 import { statusFor } from "./settings.js";
-import { derive } from "./derive.js";
 import { litMap } from "./relevance.js";
-import { footerMessage, idleVacuumThreshold } from "./alerts.js";
+import { footerMessage } from "./alerts.js";
 import { renderSensors } from "./sensors-sheet.js";
 import { BigView } from "./big-view.js";
-import { INITIAL_COOLANT, coolantStep, coolantReport } from "./coolant.js";
-import { INITIAL_BATTERY, batteryStep, batteryReport } from "./battery.js";
-import { INITIAL_TRIP, tripStep, tripReport } from "./trip.js";
-import { INITIAL_GEAR, gearStep, captureGear } from "./gear.js";
-import { INITIAL_FUELCAL, fuelCalStep, blendCal } from "./fuelcal.js";
-import { estimateAirflow, fuelFlowLh, economyL100, economyKmpl, powerHp, torqueNm, vacuumKpa } from "./airflow.js";
+import { captureGear } from "./gear.js";
+import { blendCal } from "./fuelcal.js";
+import { INITIAL_ANALYSIS, analyseStep } from "./analysis.js";
 import { TILE_UPDATERS, HISTORY_SOURCE, DERIVED_KEYS } from "./tile-updaters.js";
 import { drawSpark } from "./spark.js";
 
@@ -31,14 +27,14 @@ export class Dashboard {
     this.onTileTap = null;
     this.footerOverride = null;
     this.lastCtx = null;
+    this.onFooter = null;      // (message) => void, called when the engine footer's title or level changes
     this.resetTrip();
   }
 
   resetTrip() {
-    this.coolantState = INITIAL_COOLANT; this.batteryState = INITIAL_BATTERY;
-    this.tripState = INITIAL_TRIP; this.gearState = INITIAL_GEAR; this.fuelCalState = INITIAL_FUELCAL; this.lastFoldKm = 0;
+    this.state = INITIAL_ANALYSIS; this.lastFoldKm = 0;
     this.derivedHistory = {};
-    this.lastTrip = null; this.lastTs = null; this.analysis = null; this.vacLowSince = null;
+    this.lastTrip = null; this.lastTs = null; this.analysis = null; this.lastFooterKey = null;
   }
 
   build(supportedPids) {
@@ -69,15 +65,13 @@ export class Dashboard {
 
   update(snap, history) {
     if (!this.cluster) return;
-    const v = snap.values, s = this.settings, ts = snap.ts ?? Date.now();
+    const v = snap.values, s = this.settings, ts = snap.ts ?? this.lastTs ?? 0;
     const a = ts === this.lastTs && this.analysis ? this.analysis : this.analyse(v, s, ts, history);
-    const { coolant, battery, air, trip, gear, tankL, rangeKm } = a;
-    const base = derive(snap, history, s);
-    const d = { ...base, coolant, battery, trip: { ...trip, rangeKm }, vacuum: this.trackVacuum(v, base, ts) };
+    const { coolant, air, trip, gear, tankL, rangeKm, rangeBasis, d } = a;
     const lit = litMap(snap, d, s);
     this.cluster.update({ speed: v.SPEED, gear, rpm: v.RPM, throttle: v.THROTTLE_POS, pedal: v.ACCELERATOR_POS_D,
       accelG: v.SPEED == null ? null : trip.accelG, best100s: trip.best100s, rpmStatus: statusFor("RPM", v.RPM, s) });
-    const ctx = { v, s, d, air, trip, gear, tankL, rangeKm };
+    const ctx = { v, s, d, air, trip, gear, tankL, rangeKm, rangeBasis };
     for (const [key, tile] of Object.entries(this.tiles)) {
       const u = TILE_UPDATERS[key]?.(ctx);
       if (u) tile.update({ ...u, lit: lit[key] ?? true });
@@ -95,28 +89,16 @@ export class Dashboard {
 
   /** Advance every stateful analyser exactly once per snapshot; a re-render with the same snapshot reuses the result. */
   analyse(v, s, ts, history) {
-    const coolant = this.analyseCoolant(v, ts, s);
-    const battery = this.analyseBattery(v, ts);
-    const air = airflowBundle(v, s);
-    this.tripState = tripStep(this.tripState, { ts, speed: v.SPEED, rpm: v.RPM, fuelFlowLh: air.fuelLh, runTime: v.RUN_TIME });
-    const trip = tripReport(this.tripState, ts);
-    const g = gearStep(this.gearState, s.gearRatios, { rpm: v.RPM, speed: v.SPEED, throttle: v.THROTTLE_POS, ts });
-    this.gearState = g.state;
-    if (g.ratios !== s.gearRatios && ts - (this.lastGearSaveTs ?? 0) > 30_000) { this.lastGearSaveTs = ts; this.onSettings?.({ gearRatios: g.ratios }); }
-    const tankL = v.FUEL_LEVEL != null ? (v.FUEL_LEVEL / 100) * s.tankL : null;
-    const { rangeKm, rangeBasis } = this.range(tankL, trip, s);
-    this.foldLongRun(trip, s);
-    this.autoCalibrate(v, trip, s);
-    this.analysis = { coolant, battery, air, trip, gear: g.gear, tankL, rangeKm, rangeBasis };
-    return this.analysis;
-  }
-
-  /** Range from the trip's own average once it has 5 km, else from the remembered long-run average. */
-  range(tankL, trip, s) {
-    if (tankL == null) return { rangeKm: null, rangeBasis: null };
-    if (trip.distanceKm >= 5 && trip.tripAvgKmpl) return { rangeKm: tankL * trip.tripAvgKmpl, rangeBasis: "trip" };
-    if (s.longRunKmpl) return { rangeKm: tankL * s.longRunKmpl, rangeBasis: "long-run" };
-    return { rangeKm: null, rangeBasis: null };
+    const a = analyseStep(this.state, v, s, ts, history);
+    this.state = a.state;
+    if (a.ratios !== s.gearRatios && ts - (this.lastGearSaveTs ?? 0) > 30_000) { this.lastGearSaveTs = ts; this.onSettings?.({ gearRatios: a.ratios }); }
+    this.foldLongRun(a.trip, s);
+    if (a.calibration) {
+      const k = Math.round(blendCal(s.fuelCal, a.calibration.k) * 1000) / 1000;
+      this.onSettings?.({ fuelCal: k, fuelCalNote: `auto · ${a.calibration.measuredL.toFixed(1)} L measured vs ${a.calibration.estimatedL.toFixed(1)} L estimated` });
+    }
+    this.analysis = a;
+    return a;
   }
 
   /** Every 5 km, fold the trip average into the persisted long-run km/L (so Range works from the next start). */
@@ -127,15 +109,6 @@ export class Dashboard {
     this.onSettings?.({ longRunKmpl: Math.round(next * 100) / 100 });
   }
 
-  /** Fuel-level drop vs estimated litres burned → calibration factor, blended into settings. */
-  autoCalibrate(v, trip, s) {
-    const r = fuelCalStep(this.fuelCalState, { levelPct: v.FUEL_LEVEL, distanceKm: trip.distanceKm, estFuelL: trip.fuelL, tankL: s.tankL });
-    this.fuelCalState = r.state;
-    if (!r.calibration) return;
-    const k = Math.round(blendCal(s.fuelCal, r.calibration.k) * 1000) / 1000;
-    this.onSettings?.({ fuelCal: k, fuelCalNote: `auto · ${r.calibration.measuredL.toFixed(1)} L measured vs ${r.calibration.estimatedL.toFixed(1)} L estimated` });
-  }
-
   /** Settings button: store the live ratio for gear `index` (0-based). Returns the new table or null when not moving. */
   captureGear(index) {
     const v = this.lastCtx?.v; if (!v) return null;
@@ -143,28 +116,6 @@ export class Dashboard {
     if (next === this.settings.gearRatios) return null;
     this.onSettings?.({ gearRatios: next });
     return next;
-  }
-
-  /** How long idle vacuum has stayed below the (load-aware) threshold; resets when it recovers or we drive off. */
-  trackVacuum(v, d, ts) {
-    const vac = vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE);
-    const low = d.idle?.kind === "idle" && vac != null && vac < idleVacuumThreshold(v.ENGINE_LOAD);
-    if (!low) { this.vacLowSince = null; return { lowForMs: 0 }; }
-    if (this.vacLowSince == null) this.vacLowSince = ts;
-    return { lowForMs: ts - this.vacLowSince };
-  }
-
-  analyseCoolant(v, ts, settings) {
-    const sample = { ts, temp: v.COOLANT_TEMP, rpm: v.RPM, speed: v.SPEED, runTime: v.RUN_TIME, fuelStatus: v.FUEL_STATUS,
-      ambient: v.AMBIENT_AIR_TEMP, intake: v.INTAKE_TEMP };
-    this.coolantState = coolantStep(this.coolantState, sample);
-    return coolantReport(this.coolantState, { ...sample, settings });
-  }
-
-  analyseBattery(v, ts) {
-    const sample = { ts, volts: v.CONTROL_MODULE_VOLTAGE ?? v.ELM_VOLTAGE ?? null, rpm: v.RPM };
-    this.batteryState = batteryStep(this.batteryState, sample);
-    return batteryReport(this.batteryState, sample);
   }
 
   /** Keep a short history of derived values so their tiles can show a sparkline too. */
@@ -182,6 +133,8 @@ export class Dashboard {
   setFooterOverride(msg) { this.footerOverride = msg; if (this.engineFooter) this.updateFooter(this.engineFooter); }
 
   updateFooter(engine) {
+    const key = `${engine.level}|${engine.title}`;
+    if (key !== this.lastFooterKey) { this.lastFooterKey = key; this.onFooter?.(engine); }
     const urgent = engine.level === "crit" || engine.level === "warn";
     const m = !urgent && this.footerOverride ? this.footerOverride : engine;
     const f = $("footer");
@@ -226,10 +179,3 @@ export class Dashboard {
   renderSensors(values) { renderSensors($("sensors"), this.names, values); }
 }
 
-/** Airflow-based estimates from MAP, intake temperature, rpm and lambda. */
-function airflowBundle(v, s) {
-  const airflowGs = estimateAirflow({ map: v.INTAKE_PRESSURE, iat: v.INTAKE_TEMP, rpm: v.RPM, disp: s.displacementL, ve: s.volumetricEff, baro: v.BAROMETRIC_PRESSURE });
-  const fuelLh = fuelFlowLh(airflowGs, v.COMMANDED_EQUIV_RATIO ?? 1, s.fuelCal);
-  const hp = powerHp(airflowGs);
-  return { airflowGs, fuelLh, economy: economyL100(fuelLh, v.SPEED), kmpl: economyKmpl(fuelLh, v.SPEED), hp, nm: torqueNm(hp, v.RPM), vacuum: vacuumKpa(v.INTAKE_PRESSURE, v.BAROMETRIC_PRESSURE) };
-}

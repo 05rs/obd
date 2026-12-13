@@ -1,26 +1,9 @@
 // Region packs (roads + hazards + tolls) cached in IndexedDB; gzip packs are inflated with DecompressionStream.
-const DB = "obd-drive", STORE = "packs";
-
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-const tx = async (mode, fn) => {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(STORE, mode), req = fn(t.objectStore(STORE));
-    t.oncomplete = () => db.close();
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => { db.close(); reject(req.error); };
-  });
-};
-export const idbGet = (key) => tx("readonly", (s) => s.get(key));
-export const idbSet = (key, value) => tx("readwrite", (s) => s.put(value, key));
-export const idbDelete = (key) => tx("readwrite", (s) => s.delete(key));
+import { idbKv } from "../db.js";
+const kv = idbKv(), STORE = "packs";
+export const idbGet = (key) => kv.get(STORE, key);
+export const idbSet = (key, value) => kv.put(STORE, key, value);
+export const idbDelete = (key) => kv.del(STORE, key);
 
 export async function fetchPack(url) {
   const res = await fetch(url, { cache: "no-cache" });

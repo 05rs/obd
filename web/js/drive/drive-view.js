@@ -106,6 +106,8 @@ export class DriveView {
     if (fix.looped) this.alertState = INITIAL_ALERTS;   // demo replay: announce again on the next lap
     this.fix = fix; this.onStatus?.({ gps: fix }); this.tick();
   }
+  /** Trip recorder hook: onLog("fix", {fix, wayId, limit}) per fix, onLog("alert", {...}) when an alert is spoken. */
+  onLog = null;
 
   tick() {
     const fix = this.fix;
@@ -120,6 +122,7 @@ export class DriveView {
     const rows = this.rowsFor(path);
     const limit = resolveLimit({ provider: way ? this.remote.limits.get(way.id) ?? null : null, osmMaxspeed: way?.maxspeed, highway: way?.highway });
     this.lastPanel = { limit, rows };
+    if (fix !== this.loggedFix) { this.loggedFix = fix; this.onLog?.("fix", { fix, wayId: match?.wayId ?? null, limit }); }
     this.renderPanel({ speed, limit, rows });
     this.renderAhead(rows);
     if (this.map && this.mapReady) {
@@ -131,7 +134,7 @@ export class DriveView {
     this.root.querySelector("#chip-compass").textContent = `${compassName(heading)} ${Math.round(heading)}°`;
     const road = this.root.querySelector("#chip-road");
     road.hidden = !(path.ref || path.name); road.textContent = path.ref ?? path.name ?? "";
-    this.runAlerts(rows, { speedKmh: speed, limitKmh: limit?.kmh ?? null, now: Date.now() });
+    this.runAlerts(rows, { speedKmh: speed, limitKmh: limit?.kmh ?? null, now: fix.ts ?? Date.now() });
     this.maybeFetchRemote(fix, heading, path);
   }
 
@@ -160,7 +163,10 @@ export class DriveView {
   runAlerts(rows, ctx) {
     const r = nextAlert(this.alertState, rows, ctx);
     this.alertState = r.state;
-    if (r.alert) this.spoken = this.speech.speak(r.alert.speech);
+    if (r.alert) {
+      this.spoken = this.speech.speak(r.alert.speech);
+      this.onLog?.("alert", { kind: r.alert.hazard.kind, id: r.alert.hazard.id, distM: Math.round(r.alert.distM), title: r.alert.title, level: r.alert.level, speech: r.alert.speech, spoken: this.spoken });
+    }
     const active = activeAlert(this.alertState, rows, ctx);
     const right = { off: "Voice off", blocked: "Tap the screen to enable voice", spoken: "Voice alert played", ducked: "Voice alert played (music ducked)", unsupported: "No speech on this device" }[this.spoken] ?? "";
     this.dash.setFooterOverride(active ? { level: active.level === "warn" ? "warn" : "info", title: active.title, body: active.body, progress: active.progress, right } : null);

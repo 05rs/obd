@@ -14,6 +14,12 @@ import { ensurePack, packSummary } from "./drive/pack.js";
 import { APP_VERSION, CACHE_VERSION } from "./version.js";
 import { GEAR_SEED_FIGO_12 } from "./gear.js";
 import { manualCal } from "./fuelcal.js";
+import { idbKv, requestPersistentStorage } from "./db.js";
+import { createTripStore } from "./log/trip-store.js";
+import { Recorder } from "./log/recorder.js";
+import { TripsSheet, fmtBytes } from "./log/trips-sheet.js";
+import { attachMotion } from "./log/motion.js";
+import { BridgeTrips, syncTripsToBridge } from "./log/bridge-trips.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -21,15 +27,23 @@ const MOCK = params.has("mock");
 const POLL_INTERVAL_MS = 150;
 
 let settings = Settings.load();
-let link = null, poller = null, wakeLock = null, sessionId = 0;
+let link = null, poller = null, wakeLock = null, sessionId = 0, recorder = null, buildSha = "", stopMotion = null, mode06Timer = null;
+const MODE06_DELAY_MS = 5000, MODE06_REPEAT_MIN_MS = 10 * 60_000, MODE06_WARM_C = 70;
+let usingBridge = false, bridgeSyncing = false;
+const bridgeTrips = new BridgeTrips();
+const tripStore = createTripStore(idbKv());
 const dash = new Dashboard(settings);
 dash.onTileTap = (spec) => dash.openSpark(spec);
 /** Analysers persist what they learn (gear ratios, long-run economy, fuel calibration) through here. */
 dash.onSettings = (patch) => {
   settings = Settings.save(settings, patch);
   dash.settings = settings; drive.settings = settings;
+  recorder?.event("settings", patch);
+  recorder?.updateInfo({ settings: loggableSettings(settings) });
   if ($("settings-sheet").open) { renderGearRows(); renderFuelNote(); }
 };
+dash.onFooter = (m) => recorder?.event("footer", { level: m.level, title: m.title, tile: m.tile ?? null });
+const tripsSheet = new TripsSheet({ root: $("trips-sheet"), store: tripStore, onHint: hint, onChange: renderTripsStatus });
 const speech = new Speech({ enabled: settings.voice, bridge: new BridgeVoice() });
 const drive = new DriveView({ root: $("drive"), settings, speech, dash });
 let pack = null;
@@ -41,6 +55,7 @@ drive.onStatus = ({ gps, gpsError, mapError, providerError }) => {
   el.dataset.state = gps ? "live" : "off";
   $("gps-val").textContent = gps ? `±${Math.round(gps.accuracyM)} m` : gpsError ? "no fix" : "–";
 };
+drive.onLog = (kind, data) => { if (kind === "fix") recorder?.onFix(data.fix, { wayId: data.wayId, limit: data.limit }); else recorder?.event(kind, data); };
 
 function setLink(state, text) {
   $("link-pill").dataset.state = state;
@@ -66,7 +81,8 @@ async function connect() {
     setLink("busy", "Connecting…"); hint(null);
     const transport = await makeTransport();
     link = new ElmLink(transport);
-    speech.setBridgeMode(transport instanceof BridgeTransport);
+    usingBridge = transport instanceof BridgeTransport;
+    speech.setBridgeMode(usingBridge);
     link.onDrop = () => { if (session === sessionId) onDrop("Connection lost"); };
     transport.onError = () => { if (session === sessionId) onDrop("Bluetooth link dropped"); };
     await link.open();
@@ -81,22 +97,101 @@ async function connect() {
     dash.build(poller.supported);
     renderVehicle();
     setLink("live", "Live");
-    poller.onSnapshot = (snap) => { dash.update(snap, poller.history); if (dash.lastCtx) drive.onObd(dash.lastCtx); renderStatus(snap); };
+    await startRecorder();
+    poller.onSnapshot = (snap) => {
+      recorder?.onSnapshot(snap);
+      dash.update(snap, poller.history);
+      if (dash.lastCtx) { drive.onObd(dash.lastCtx); recorder?.onDerived(dash.lastCtx, snap.ts); }
+      renderStatus(snap);
+    };
     poller.run(POLL_INTERVAL_MS).catch((err) => { if (session === sessionId) onDrop(err.message); });
     keepAwake(); // fire-and-forget: wake lock must never block the data loop
     goFullscreen();
     startDrive().catch((err) => hint(`Drive view: ${err.message}`));
+    if (usingBridge) syncToBridge();   // earlier trips that never reached the bridge (app killed mid-upload, bridge was off)
   } catch (err) {
     console.error(err);
-    await teardown();
+    await teardown(`error: ${err.message}`);
     setLink("off", "Not connected");
     hint(friendlyError(err));
   }
 }
 
+// ---- trip recorder ---------------------------------------------------------------
+/** Settings as written to the trip header: everything except the TomTom key and the fill-up queue. */
+function loggableSettings(s) { const { tomtomKey, pendingFills, ...rest } = s; return { ...rest, tomtomKey: tomtomKey ? "set" : "" }; }
+/** Start recording the trip that this connection begins; pending fill-ups entered while disconnected go in first. */
+async function startRecorder() {
+  if (!settings.recordTrips || !poller) return;
+  const fills = settings.pendingFills ?? [];
+  const r = new Recorder({ store: tripStore, gps: settings.recordGps });
+  try {
+    await tripStore.closeStale();   // a tab killed mid-trip leaves its record open; close it so it can be shared and evicted
+    await r.start({ app: APP_VERSION, build: buildSha, vin: poller.vin, adapter: link?.ident ?? null, protocol: link?.protocol ?? null, batch: poller.batchSize,
+      pids: poller.supported, settings: loggableSettings(settings), fills, mock: MOCK || undefined });
+    recorder = r;
+    if (fills.length) settings = Settings.save(settings, { pendingFills: [] });   // only once they are in the file
+    stopMotion = attachMotion((w) => recorder?.note("mo", { ...w, speedKmh: poller?.latest.values.SPEED ?? null, lat: drive.fix?.lat ?? null, lon: drive.fix?.lon ?? null }));
+    mode06Timer = setTimeout(() => readMonitors("start"), MODE06_DELAY_MS);   // after the dashboard is live, never before
+    requestPersistentStorage();
+    tripStore.enforceCap(settings.tripCapMb * 1024 * 1024).catch((err) => console.warn("trip cap", err));
+  } catch (err) { console.warn("trip recorder", err); hint(`Trip recording unavailable: ${err.message}`); }
+}
+/** Close the trip with what the analysers concluded. */
+/** Mode 06 monitor results into the trip; interleaved with the poll loop, so it takes a few seconds and never blocks it. */
+async function readMonitors(when) {
+  const p = poller, r = recorder;
+  if (!p || !r) return;
+  try { r.note("m6", { when, ...(await p.readMode06(POLL_INTERVAL_MS)) }); }
+  catch (err) { r.note("m6", { when, unsupported: `error: ${err.message}` }); }
+}
+async function stopRecorder(reason) {
+  const r = recorder;
+  if (!r) return;
+  clearTimeout(mode06Timer); mode06Timer = null;
+  stopMotion?.(); stopMotion = null;
+  // A warm engine after 10 min of driving: read the monitors again so the file has a before/after (only while the link is up).
+  const warm = (dash.lastCtx?.v.COOLANT_TEMP ?? 0) >= MODE06_WARM_C && dash.elapsedMs() >= MODE06_REPEAT_MIN_MS && poller && !/^drop|^error/.test(reason);
+  if (warm) await Promise.race([readMonitors("end"), new Promise((res) => setTimeout(res, 6000))]);
+  recorder = null;
+  const { marks, ...coolant } = dash.lastCoolant ?? {};
+  try { await r.end({ reason, coolant, battery: dash.lastCtx?.d?.battery ?? null }); }
+  catch (err) { console.warn("trip end", err); }
+  if ($("settings-sheet").open) renderTripsStatus();
+}
+async function renderTripsStatus() {
+  try { const trips = await tripStore.list(); $("trips-status").textContent = `Trips: ${trips.length} · ${fmtBytes(trips.reduce((n, t) => n + (t.bytes ?? 0), 0))}`; }
+  catch { $("trips-status").textContent = "Trips: storage unavailable"; }
+}
+function logFill() {
+  const litres = Number($("fill-litres").value), rupees = Number($("fill-rupees").value), odoKm = Number($("fill-odo").value);
+  if (!(litres > 0)) { hint("Enter the litres filled."); return; }
+  const fill = { litres, rupees: rupees > 0 ? rupees : null, odoKm: odoKm > 0 ? odoKm : null, full: $("fill-full").checked, at: Date.now() };
+  if (recorder) recorder.fill(fill);
+  else settings = Settings.save(settings, { pendingFills: [...(settings.pendingFills ?? []), fill] });
+  for (const id of ["fill-litres", "fill-rupees", "fill-odo"]) $(id).value = "";
+  hint(recorder ? "Fill-up logged to this trip." : "Fill-up saved; it goes into the next trip.");
+}
+/** Finished trips go to the bridge app's private storage over /trips (a separate socket: the ELM pipe is untouched). */
+async function syncToBridge({ manual = false } = {}) {
+  if (bridgeSyncing) return;
+  bridgeSyncing = true;
+  try {
+    const r = await syncTripsToBridge(tripStore, bridgeTrips);
+    if (r.sent) hint(`${r.sent} trip${r.sent === 1 ? "" : "s"} saved to the OBD Bridge app.`);
+    else if (r.error && (manual || r.waiting)) hint(manual ? `Bridge: ${r.error}` : `Trips not yet on the bridge (${r.waiting} waiting): ${r.error}`);
+    else if (manual) hint("Every trip is already on the bridge.");
+  } catch (err) { hint(`Bridge: ${err.message}`); }
+  finally { bridgeSyncing = false; if ($("trips-sheet").open) tripsSheet.render(); if ($("settings-sheet").open) renderTripsStatus(); }
+}
+$("trips-bridge").onclick = () => syncToBridge({ manual: true });
+window.addEventListener("pagehide", () => recorder?.flush());
+
 /** Stop polling and close the link; a new session id makes callbacks from the old link no-ops. */
-async function teardown() {
+async function teardown(reason = "disconnect") {
   sessionId++;
+  await stopRecorder(reason);
+  if (usingBridge && !/^error/.test(reason)) syncToBridge();
   drive.stop();
   speech.setBridgeMode(false);
   dash.setFooterOverride(null);
@@ -129,13 +224,14 @@ async function startDrive() {
 }
 function setView(view) {
   settings = Settings.save(settings, { view });
+  recorder?.event("view", { view });
   document.querySelector("main").dataset.view = view;
   document.querySelectorAll("#view-switch button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
   drive.setVisible(view === "drive");
 }
 
 function onDrop(msg) {
-  teardown();
+  teardown(`drop: ${msg}`);
   setLink("off", "Disconnected");
   hint(`${msg}. Tap Connect to retry. If the adapter stays silent, unplug it from the car and plug it back in.`);
 }
@@ -186,12 +282,17 @@ async function keepAwake() {
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* denied */ }
 }
 function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && poller) keepAwake(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && poller) keepAwake(); else recorder?.flush(); });
 
 // ---- sheets & buttons -------------------------------------------------------------
 $("connect-btn").onclick = () => (poller ? disconnect() : connect());
 $("dtc-btn").onclick = () => $("dtc-sheet").showModal();
-$("settings-btn").onclick = () => { fillSettings(); renderVehicle(); renderDebug(); $("settings-sheet").showModal(); };
+$("settings-btn").onclick = () => { fillSettings(); renderVehicle(); renderDebug(); renderTripsStatus(); $("settings-sheet").showModal(); };
+$("trips-btn").onclick = async () => { $("settings-sheet").close(); await tripsSheet.render(); $("trips-sheet").showModal(); };
+$("fill-log").onclick = logFill;
+$("set-record").onchange = (e) => applySetting("recordTrips", e.target.checked);
+$("set-record-gps").onchange = (e) => { applySetting("recordGps", e.target.checked); if (recorder) recorder.gps = e.target.checked; };
+$("set-trip-cap").onchange = (e) => { const n = Number(e.target.value); if (!validNumber(e.target, n)) { e.target.value = settings.tripCapMb; return; } applySetting("tripCapMb", n); };
 $("sensors-btn").onclick = () => { $("settings-sheet").close(); dash.renderSensors(poller?.latest.values ?? {}); $("sensors-sheet").showModal(); };
 $("night-btn").onclick = () => {
   settings = Settings.save(settings, { nightPanel: !settings.nightPanel });
@@ -231,12 +332,14 @@ $("dtc-read").onclick = async () => {
   if (!poller) return hint("Connect first.");
   $("codes").innerHTML = `<span class="muted">Reading…</span>`;
   const codes = await poller.readDtcs();
+  recorder?.event("dtc", { codes });
   $("codes").innerHTML = codes.length ? codes.map((c) => `<span class="code">${c}</span>`).join("") : `<span style="color:var(--good)">✓ No stored codes</span>`;
 };
 $("dtc-clear").onclick = async () => {
   if (!poller) return hint("Connect first.");
   if (!confirm("Clear all stored trouble codes and freeze-frame data?")) return;
   const ok = await poller.clearDtcs();
+  recorder?.event("dtc-clear", { ok });
   $("codes").innerHTML = `<span>${ok ? "Codes cleared" : "Clear failed"}</span>`;
 };
 
@@ -281,10 +384,14 @@ function fillSettings() {
   $("set-weather").checked = settings.weather;
   $("set-adapter").value = settings.adapter;
   $("set-tomtom").value = settings.tomtomKey;
+  $("set-record").checked = settings.recordTrips;
+  $("set-record-gps").checked = settings.recordGps;
+  $("set-trip-cap").value = settings.tripCapMb;
 }
 function applySetting(key, raw) {
   settings = Settings.save(settings, { [key]: raw });
   dash.settings = settings; drive.settings = settings;
+  recorder?.updateInfo({ settings: loggableSettings(settings) });
   if (poller) { dash.build(poller.supported); dash.update(poller.latest, poller.history); }
 }
 for (const [id, key] of FIELDS) {
@@ -302,7 +409,7 @@ renderNight(); renderVoice(); setView(params.get("view") ?? settings.view);
 renderVersion();
 async function renderVersion() {
   let build = "";
-  try { const v = await (await fetch("version.json", { cache: "no-store" })).json(); build = ` · build ${String(v.sha).slice(0, 7)} · ${String(v.built).slice(0, 16).replace("T", " ")} UTC`; }
+  try { const v = await (await fetch("version.json", { cache: "no-store" })).json(); buildSha = String(v.sha).slice(0, 7); build = ` · build ${buildSha} · ${String(v.built).slice(0, 16).replace("T", " ")} UTC`; }
   catch { build = " · local build"; }
   $("app-version").textContent = `OBD Drive v${APP_VERSION} (${CACHE_VERSION})${build}`;
 }

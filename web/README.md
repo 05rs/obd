@@ -71,6 +71,46 @@ family of estimates), peak torque (fallback power estimate on cars without intak
 screen awake. Night panel is remembered from the header button. The Vehicle section shows VIN, adapter, protocol and
 the batch size that worked; Debug lists the last raw command/reply pairs.
 
+## Trip recorder
+
+Every connection is recorded on the phone (Settings → Trips, on by default). An engine restart closes the trip and opens
+the next. One file per trip, JSON Lines, one object per line with `k` (kind), `t` (epoch ms) and `m` (ms since the trip
+started, monotonic):
+
+| kind | when | content |
+|------|------|---------|
+| `hdr` | start | schema, app/build, VIN, adapter, protocol, batch size, supported PIDs, settings (TomTom key redacted) |
+| `v` | every poll cycle | the raw PID values that arrived in that cycle, plus the cycle time |
+| `d` | 1 Hz | gear, airflow, fuel flow, km/L, trip km/L/idle/acceleration, vacuum, charge and idle state, range |
+| `g` | each GPS fix | position, speed, heading, accuracy, matched road id, resolved limit and its source |
+| `e` | on change | footer transitions, spoken alerts, settings patches (gear table, calibration), DTC reads, view switches, gaps > 2 s |
+| `mo` | on a bump | 2 s of accelerometer data (all axes + gravity estimate) around a vertical peak, for speed-breaker tuning |
+| `m6` | 5 s after Live, and at the end of a warm 10 min+ drive | Mode 06 monitor test results (CAN only) |
+| `fill` | Fill-up button | litres, rupees, odometer, full/partial |
+| `lbl` | Trips sheet | your verdict on an alert: useful / false alarm / skip |
+| `end` | stop | trip report, coolant and battery findings |
+
+Settings → Trips… lists trips with Share (Android share sheet: Drive, Gmail, Quick Share…), Save (download), Delete and
+Share new. Tap a trip to label its alerts. Storage is capped (200 MB by default, oldest trips evicted). About 1.5 MB per
+hour before compression, 250 KB after.
+
+When the car connection runs through the OBD Bridge app, each finished trip is also handed to the bridge over a
+separate local socket (`/trips`), and `python3 tools/pull_trips.py` on a paired computer fetches new trips over home
+Wi-Fi during a sync window (see `bridge/README.md`). Either way the files end up in `logs/trips/` (git-ignored: they
+hold the VIN and the GPS track), and then:
+
+```sh
+node web/tools/replay.js logs/trips/trip-20261213-0905.jsonl.gz --csv /tmp/trip.csv   # re-run the analysers, diff vs the phone
+node web/tools/replay.js logs/trips/trip-….jsonl.gz --set volumetricEff=0.85 --freeze-settings   # try a different setting
+python3 tools/trip_report.py logs/trips/*.jsonl.gz                                   # summary, anomalies, labelled alerts
+node web/tools/slice.js logs/trips/trip-….jsonl.gz --from 300 --to 340 --anonymise --out web/tests/fixtures/x.jsonl
+```
+
+`replay.js` runs `js/analysis.js`, the same function the dashboard uses per snapshot, so an unmodified replay reports
+"identical to the phone"; after a code change the diff shows exactly which derived values moved. Slices drop the VIN,
+GPS rows and positions so they can be committed as regression fixtures (accumulators such as distance start from zero
+in a slice, so compare shapes, not totals).
+
 ## Adapter has no serial profile? Use the OBD Bridge app
 
 Chrome's picker says "No compatible devices found" for many ELM327 clones because their firmware publishes no Serial Port
@@ -115,7 +155,8 @@ nothing is sent to the host beyond ordinary page loads. Three things reach other
 - **Rain ahead** (Open-Meteo): off by default; when on, sampled points 8 and 18 km ahead of you are sent every 15 minutes.
 - **TomTom**: only if you paste a key; then a bounding box around the road ahead and single snap points are sent.
 
-The VIN is read from the car and shown in Settings → Vehicle; it never leaves the device. Raw adapter captures made with the
-Python tools (`elm.log*`, `logs/*.csv`) contain the VIN and are git-ignored.
+The VIN is read from the car and shown in Settings → Vehicle; it never leaves the device. Recorded trips (Settings →
+Trips) contain the VIN and the GPS track; they stay in the phone's IndexedDB until you share or delete them, and on the
+computer they live in `logs/` which is git-ignored, like the raw adapter captures made with the Python tools.
 
 Road data © OpenStreetMap contributors, ODbL; map tiles by OpenFreeMap / OpenMapTiles.

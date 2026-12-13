@@ -38,7 +38,7 @@ export function chargeState(v, rpm) {
 }
 
 /** {kind: off|idle|cruise, steady, spread}. spread = rpm peak-to-peak over the last 10 s. */
-export function idleState({ rpm, throttle, speed, rpmHistory = [], settings, now = Date.now() }) {
+export function idleState({ rpm, throttle, speed, rpmHistory = [], settings, now }) {
   if (engineOff(rpm)) return { kind: "off", steady: null, spread: null };
   const idling = rpm < IDLE_MAX_RPM && (throttle == null || throttle <= settings.idleThrottle) && !(speed > 0);
   if (!idling) return { kind: "cruise", steady: null, spread: null };
@@ -51,8 +51,8 @@ export function idleState({ rpm, throttle, speed, rpmHistory = [], settings, now
 export const estimateTorque = (loadPct, peakNm) => (loadPct == null || peakNm == null ? null : (loadPct / 100) * peakNm);
 export const estimatePowerHp = (torqueNm, rpm) => (torqueNm == null || rpm == null ? null : (torqueNm * rpm / NM_RPM_PER_KW) * HP_PER_KW);
 
-/** Bundle used by the UI and SID: {off, warming, charge, idle, torqueNm, powerHp}. */
-export function derive(snap, history, settings, now = Date.now()) {
+/** Bundle used by the UI and SID: {off, warming, charge, idle, torqueNm, powerHp}. `now` is the snapshot time (never the clock). */
+export function derive(snap, history, settings, now) {
   const v = snap.values;
   const volts = v.CONTROL_MODULE_VOLTAGE ?? v.ELM_VOLTAGE ?? null;
   const torqueNm = estimateTorque(loadPct(v), settings.peakTorqueNm);

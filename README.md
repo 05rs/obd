@@ -59,3 +59,9 @@ Debugging a live adapter without restarting: `GET /api/debug` (batch size, suppo
 
 `web/` is a standalone PWA for Android Chrome (≥138) that connects to the same adapter over Web Serial /
 Bluetooth RFCOMM, with no laptop involved. See `web/README.md`.
+
+## Trip logs
+
+The phone app (`web/`) records every drive. Pull them with `python3 tools/pull_trips.py` (bridge app paired over home
+Wi-Fi) or share them from the phone into `logs/trips/`, then `python3 tools/trip_report.py logs/trips/*.jsonl.gz` and
+`node web/tools/replay.js <file>`. See `web/README.md` → Trip recorder.

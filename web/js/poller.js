@@ -1,5 +1,6 @@
 // Polls the ECU: discovery, batch ladder (6→3→2→1), fast-every-cycle + slow round-robin, history.
 import { PID_SPECS, SPEC_BY_PID, decodePayload, discoverSupported, parseDtcs, parseMilStatus, parseMonitors, parseVin } from "./pids.js";
+import { readMode06 } from "./mode06.js";
 
 export const BATCH_LADDER = [6, 3, 2];
 const DEFAULTS = { hidden: [], slowPerCycle: 1, mediumPerCycle: null, historyLen: 300, batchHint: null, probeTimeoutMs: 1500, statusEvery: 8 };
@@ -36,7 +37,7 @@ export class Poller {
     this.advertised = new Set();
     this.batchSize = 1;
     this.vin = null;
-    this.latest = { ts: null, values: {}, mil: null, dtcCount: null, monitors: null, cycleMs: null };
+    this.latest = { ts: null, values: {}, fresh: {}, mil: null, dtcCount: null, monitors: null, cycleMs: null };
     this.rateHz = null;
     this.history = {};
     this._cycle = 0;
@@ -105,7 +106,7 @@ export class Poller {
       if (this.history[name].length > this.opts.historyLen) this.history[name].shift();
     }
     if (this.latest.ts) { const hz = 1000 / Math.max(1, ts - this.latest.ts); this.rateHz = this.rateHz == null ? hz : this.rateHz + RATE_ALPHA * (hz - this.rateHz); }
-    this.latest = { ...this.latest, ...status, ts, values: { ...this.latest.values, ...values }, cycleMs: Date.now() - t0 };
+    this.latest = { ...this.latest, ...status, ts, values: { ...this.latest.values, ...values }, fresh: values, cycleMs: Date.now() - t0 };
     this.onSnapshot?.(this.latest);
     return this.latest;
   }
@@ -130,5 +131,9 @@ export class Poller {
 
   stop() { this._running = false; }
   async readDtcs() { return parseDtcs(await this.link.send("03")); }
+  /** Monitor test results, one request per poll interval so the live loop keeps its rate. */
+  async readMode06(intervalMs = 250) {
+    return readMode06((c) => this.link.send(c), { protocol: this.link.protocol, pause: () => new Promise((r) => setTimeout(r, this._running ? intervalMs : 0)) });
+  }
   async clearDtcs() { return (await this.link.send("04")).includes("44"); }
 }

@@ -7,6 +7,7 @@ export const DEFAULTS = Object.freeze({
   displacementL: 1.2, volumetricEff: 0.8, gears: 5,
   view: "dash", voice: true, weather: false, tomtomKey: "", packId: "hr-dl-rj", adapter: "auto", fullscreen: true,
   economyUnit: "kmpl", fuelCal: 1, fuelCalNote: "", longRunKmpl: null, gearRatios: GEAR_SEED_FIGO_12,
+  recordTrips: true, recordGps: true, tripCapMb: 200, pendingFills: [],
 });
 
 export function load() {

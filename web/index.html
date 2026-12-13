@@ -75,6 +75,12 @@
   <div class="row"><span class="spacer"></span><button class="btn" data-close>Close</button></div>
 </dialog>
 
+<dialog id="trips-sheet" class="sheet">
+  <h2>Trips <span class="muted small" id="trips-meta"></span></h2>
+  <div id="trips-list"></div>
+  <div class="row"><button class="btn" id="trips-share-new" data-act="share-new">Share new</button><button class="btn ghost" id="trips-bridge" title="Send trips that are not yet on the OBD Bridge app">To bridge</button><span class="spacer"></span><button class="btn ghost" data-close>Close</button></div>
+</dialog>
+
 <dialog id="settings-sheet" class="sheet">
   <h2>Settings</h2>
   <label>Adapter connection
@@ -107,6 +113,13 @@
   <label class="check"><input type="checkbox" id="set-weather"> Rain ahead from Open-Meteo (free, sends sampled points up to 50 km ahead)</label>
   <label>TomTom API key, for roadworks / incidents and posted speed limits <input type="password" id="set-tomtom" autocomplete="off" placeholder="optional"></label>
   <div class="row"><span class="muted small" id="pack-status">Region pack: not loaded</span><span class="spacer"></span><button class="btn" id="pack-refresh">Refresh pack</button></div>
+  <h3>Trips</h3>
+  <label class="check"><input type="checkbox" id="set-record" checked> Record trips on the phone (raw sensor data, derived values, alerts)</label>
+  <label class="check"><input type="checkbox" id="set-record-gps" checked> Include the GPS track and matched speed limits</label>
+  <label>Keep at most (MB) <input type="number" id="set-trip-cap" min="20" max="2000" step="10"></label>
+  <div class="row fill-row"><span>Fill-up</span><input type="number" id="fill-litres" min="0.5" max="150" step="0.01" placeholder="litres"><input type="number" id="fill-rupees" min="0" max="50000" step="1" placeholder="₹"><input type="number" id="fill-odo" min="0" max="2000000" step="1" placeholder="odo km"><label class="check"><input type="checkbox" id="fill-full" checked> full</label><button class="btn" id="fill-log">Log</button></div>
+  <p class="muted small">Trips stay on the phone until you share them (Settings → Trips → Share). A fill-up is attached to the current trip, or to the next one when not connected.</p>
+  <div class="row"><span class="muted small" id="trips-status">Trips: –</span><span class="spacer"></span><button class="btn" id="trips-btn">Trips…</button></div>
   <h3>Vehicle</h3>
   <dl class="kv" id="vehicle-info"></dl>
   <h3>Debug <span class="muted" id="debug-meta"></span></h3>

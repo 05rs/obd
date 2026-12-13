@@ -173,6 +173,20 @@ footer { position: relative; }
 footer .progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--warn); border-radius: 0 2px 2px 0; transition: width .9s linear; }
 footer[data-level="info"] .progress { background: var(--text-2); }
 .small { font-size: 12px; margin: 0 0 6px; }
+/* ---- trips sheet ---------------------------------------------------------------- */
+.trip-row { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.trip-head { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.trip-head .state, .alert-row .state { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; text-transform: uppercase; letter-spacing: .04em; }
+.trip-row[data-state="on computer"] .trip-head .state, .trip-row[data-state="shared"] .trip-head .state { color: var(--good); border-color: var(--good); }
+.trip-row[data-state="recording"] .trip-head .state { color: var(--accent); border-color: var(--accent); }
+.trip-sum { color: var(--text-2); font-size: 13px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.trip-actions { display: flex; gap: 8px; margin-top: 8px; }
+.trip-alerts { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.alert-row { display: flex; gap: 8px; align-items: center; padding: 4px 0; flex-wrap: wrap; font-size: 13px; }
+.alert-row .at { color: var(--muted); font-variant-numeric: tabular-nums; width: 48px; }
+.alert-row .title { flex: 1; min-width: 140px; } .alert-row .title[data-level="warn"] { color: var(--warn); } .alert-row .title[data-level="crit"] { color: var(--crit); }
+.alert-row .btn { padding: 0 8px; height: 26px; font-size: 12px; }
+.fill-row input[type=number] { width: 86px; } .fill-row label.check { border: none; padding: 0; }
 
 /* ---- map card ----------------------------------------------------------------- */
 .map-card { position: relative; }

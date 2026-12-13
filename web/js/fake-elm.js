@@ -17,6 +17,10 @@ function supportedSet() {
 }
 
 const START_OFF_S = 6, START_CRANK_S = 7.5;
+/** Mode 06 (monitor test results): catalyst B1, O2 sensor B1S1, EVAP; multi-frame reply framed the way the ELM prints it. */
+const MODE06 = { "00": "46 00 C0 00 00 01", "20": "46 20 80 00 00 00",
+  "01": "013\r0: 46 01 8E 0B 00 B4\r1: 00 00 FF FF 01 8F 0B\r2: 00 C8 00 00 03 E8",
+  "02": "46 02 07 0B 02 58 01 F4 FF FF", "21": "46 21 01 24 00 05 00 00 00 FF" };
 const RATIOS = [130, 75, 50, 37, 29];           // rpm per km/h for a 5-speed small Ford
 const GEAR_MAX_KMH = [22, 42, 65, 90, Infinity];
 const IDLE_RPM = 820, BARO_KPA = 98;
@@ -126,6 +130,7 @@ export class FakeElmTransport {
       return `014\r0: 49 02 01 ${hex.slice(0, 8)}\r1: ${hex.slice(9, 29)}\r2: ${hex.slice(30)}`;
     }
     if (c.startsWith("01")) return this.mode01(c.slice(2));
+    if (c.startsWith("06")) return MODE06[c.slice(2)] ?? "NO DATA";
     return "?";
   }
 
