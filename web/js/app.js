@@ -25,6 +25,7 @@ import { BridgeRec } from "./log/bridge-rec.js";
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const MOCK = params.has("mock");
+const BRIDGE_TEST = MOCK && params.has("bridge");   // demo car, real bridge app: exercises native recording and trip upload without the car
 const POLL_INTERVAL_MS = 150;
 
 let settings = Settings.load();
@@ -83,7 +84,7 @@ async function connect() {
     setLink("busy", "Connecting…"); hint(null);
     const transport = await makeTransport();
     link = new ElmLink(transport);
-    usingBridge = transport instanceof BridgeTransport;
+    usingBridge = transport instanceof BridgeTransport || BRIDGE_TEST;
     speech.setBridgeMode(usingBridge);
     link.onDrop = () => { if (session === sessionId) onDrop("Connection lost"); };
     transport.onError = () => { if (session === sessionId) onDrop("Bluetooth link dropped"); };
@@ -430,7 +431,7 @@ if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") {
     reloading = true; location.reload();
   });
 }
-if (MOCK) { hint("Demo mode: simulated adapter and car."); connect(); }
+if (MOCK) { hint(BRIDGE_TEST ? "Demo mode with the OBD Bridge app: simulated car, real recording and sync." : "Demo mode: simulated adapter and car."); connect(); }
 else if (settings.adapter === "bridge") { /* user taps Connect once the bridge app is running */ }
 else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS, or use the OBD Bridge app (Settings → Adapter connection).");
 else WebSerialTransport.remembered().then((t) => { if (t) connect(); });

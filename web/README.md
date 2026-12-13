@@ -59,7 +59,9 @@ and hazards, not map tiles; tiles you have driven past are cached by the service
 phone only for Open-Meteo (if enabled) and TomTom (if a key is set); map tiles reveal the area you are viewing.
 
 Region packs: see `packs/README.md` (`tools/build_region_pack.py`, Haryana + Delhi + Rajasthan first).
-Demo: `?mock=1&scenario=drive&gps=1&view=drive` replays a synthetic NH 48 route with invented hazards.
+Demo: `?mock=1&scenario=drive&gps=1&view=drive` replays a synthetic NH 48 route with invented hazards. Add `&bridge=1`
+on the phone with the OBD Bridge app running to test recording and sync without the car: the simulated trip is
+mirrored into the bridge's native recording and uploaded to it on disconnect.
 
 ## Settings
 
