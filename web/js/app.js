@@ -10,6 +10,7 @@ import { Speech } from "./drive/speech.js";
 import { BrowserGps, FakeGps } from "./drive/gps.js";
 import { demoPack, demoTrack, trackFromPack } from "./drive/fake-drive.js";
 import { ensurePack, packSummary } from "./drive/pack.js";
+import { APP_VERSION, CACHE_VERSION } from "./version.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -232,6 +233,13 @@ $("set-keep-awake").onchange = (e) => applySetting("keepAwake", e.target.checked
 
 // ---- boot --------------------------------------------------------------------
 renderNight(); renderVoice(); setView(params.get("view") ?? settings.view);
+renderVersion();
+async function renderVersion() {
+  let build = "";
+  try { const v = await (await fetch("version.json", { cache: "no-store" })).json(); build = ` · build ${String(v.sha).slice(0, 7)} · ${String(v.built).slice(0, 16).replace("T", " ")} UTC`; }
+  catch { build = " · local build"; }
+  $("app-version").textContent = `OBD Drive v${APP_VERSION} (${CACHE_VERSION})${build}`;
+}
 if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 if (MOCK) { hint("Demo mode: simulated adapter and car."); connect(); }
 else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS.");
