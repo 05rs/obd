@@ -50,6 +50,8 @@ class LanServer(
 
     fun start() {
         val s = ServerCert.sslContext().serverSocketFactory.createServerSocket() as SSLServerSocket
+        // TLS 1.2 signs with PKCS#1, which keystore-backed keys support; TLS 1.3 needs RSA-PSS through the same delegation.
+        s.enabledProtocols = s.supportedProtocols.filter { it == "TLSv1.2" }.toTypedArray().ifEmpty { s.enabledProtocols }
         s.reuseAddress = true
         s.bind(InetSocketAddress(bindAddr, PORT), 8)
         server = s

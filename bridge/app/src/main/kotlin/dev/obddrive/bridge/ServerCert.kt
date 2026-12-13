@@ -17,12 +17,14 @@ import javax.security.auth.x500.X500Principal
  * Computers pin the certificate's SHA-256 fingerprint at pairing time, so the chain never needs a CA.
  */
 object ServerCert {
-    private const val ALIAS = "obd-bridge-lan"
+    private const val ALIAS = "obd-bridge-lan-v2"       // v1 keys lacked DIGEST_NONE, which the TLS stack needs to sign
+    private const val OLD_ALIAS = "obd-bridge-lan"
     private const val TWENTY_YEARS_MS = 20L * 365 * 24 * 3600 * 1000
 
     @Synchronized
     fun keyStore(): KeyStore {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (ks.containsAlias(OLD_ALIAS)) runCatching { ks.deleteEntry(OLD_ALIAS) }
         if (!ks.containsAlias(ALIAS)) {
             val now = System.currentTimeMillis()
             val spec = KeyGenParameterSpec.Builder(
@@ -30,7 +32,8 @@ object ServerCert {
                 KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY or KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setKeySize(2048)
-                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512, KeyProperties.DIGEST_SHA1)
+                // DIGEST_NONE: Conscrypt hands the TLS stack's pre-hashed data to the key as NONEwithRSA
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512, KeyProperties.DIGEST_SHA1)
                 .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)   // NONE is refused as non-randomised encryption
                 .setCertificateSubject(X500Principal("CN=OBD Bridge"))
