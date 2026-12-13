@@ -45,9 +45,11 @@ without it the trip still records everything else and `sensor_meta` says `locati
 ## Sync to a computer (home Wi-Fi, no cloud)
 
 During a **sync window** the app runs a small HTTPS server on port 8766, bound to the Wi-Fi address only (never
-cellular, never `0.0.0.0`), and advertises `_obddrive._tcp` over mDNS. The certificate is self-signed from a key that
-lives in AndroidKeyStore; the computer pins its SHA-256 fingerprint at pairing time and every request carries a bearer
-token that only paired computers have (the phone stores a hash of it). Ten bad tokens close the window.
+cellular, never `0.0.0.0`), and advertises `_obddrive._tcp` over mDNS. The certificate is self-signed from a software
+RSA key kept in a PKCS#12 file in the app's private storage (AndroidKeyStore-backed keys fail inside Conscrypt's TLS
+signing on Samsung phones: "RSA routines: OPENSSL_internal: internal error"); the computer pins the certificate's
+SHA-256 fingerprint at pairing time and every request carries a bearer token that only paired computers have (the
+phone stores a hash of it). Ten bad tokens close the window.
 
 Windows open: for 15 minutes after a drive on a **trusted Wi-Fi** (SSID list in the app; reading the SSID needs the
 Location permission, otherwise only manual windows work); while charging on a trusted Wi-Fi (WorkManager, at most
