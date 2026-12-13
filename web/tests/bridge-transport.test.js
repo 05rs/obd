@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BridgeTransport } from "../js/bridge-transport.js";
+import { BridgeTransport, probeBridge } from "../js/bridge-transport.js";
 
 /** Minimal fake WebSocket: opens on the next tick, records sends, lets tests push messages/close. */
 class FakeWs {
@@ -21,6 +21,12 @@ test("opens, forwards text and binary frames, writes commands", async () => {
   assert.deepEqual(got, ["41 0C 1A F8\r\r>", "OK\r>"]);
   await t.write("010C\r");
   assert.deepEqual(FakeWs.last.sent, ["010C\r"]);
+});
+
+test("probeBridge reports whether the bridge answers", async () => {
+  assert.equal(await probeBridge({ wsFactory: (u) => new FakeWs(u) }), true);
+  assert.equal(await probeBridge({ wsFactory: (u) => new FakeWs(u, { fail: true }) }), false);
+  assert.equal(await probeBridge({ wsFactory: () => { throw new Error("no WebSocket"); } }), false);
 });
 
 test("refused connection gives a user-facing error naming the bridge app", async () => {

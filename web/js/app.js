@@ -1,6 +1,6 @@
 // App wiring: transport, connect/disconnect, header status, sheets, settings, wake lock.
 import { ElmLink, WebSerialTransport } from "./elm.js";
-import { BridgeTransport } from "./bridge-transport.js";
+import { BridgeTransport, probeBridge } from "./bridge-transport.js";
 import { FakeElmTransport } from "./fake-elm.js";
 import { Poller } from "./poller.js";
 import { Dashboard } from "./ui.js";
@@ -47,7 +47,8 @@ function hint(text) { const h = $("hint"); h.hidden = !text; h.textContent = tex
 async function makeTransport() {
   if (MOCK) return new FakeElmTransport({ maxBatch: 2, scenario: params.get("scenario") ?? "idle", latencyMs: 40 });
   if (settings.adapter === "bridge") return new BridgeTransport();
-  if (!WebSerialTransport.supported()) throw new Error("Web Serial is not available. Use Chrome ≥138 on Android over HTTPS, or switch Settings → Adapter connection to the OBD Bridge app.");
+  if (settings.adapter === "auto" && (await probeBridge())) { hint("Using the OBD Bridge app."); return new BridgeTransport(); }
+  if (!WebSerialTransport.supported()) throw new Error("Web Serial is not available. Start the OBD Bridge app and tap Connect again, or use Chrome ≥138 on Android.");
   return (await WebSerialTransport.remembered()) ?? (await WebSerialTransport.request());
 }
 
@@ -187,6 +188,20 @@ document.addEventListener("pointerdown", () => speech.prime(false), { once: true
 function renderVoice() { $("voice-btn").setAttribute("aria-pressed", String(settings.voice)); $("voice-btn").querySelector(".ico").textContent = settings.voice ? "🔈" : "🔇"; }
 document.querySelectorAll("#view-switch button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 $("set-adapter").onchange = (e) => { settings = Settings.save(settings, { adapter: e.target.value }); };
+$("bridge-test").onclick = async () => {
+  const out = $("bridge-result");
+  out.textContent = "Testing ws://127.0.0.1:8765 …";
+  const t = new BridgeTransport();
+  try {
+    const l = new ElmLink(t, { timeoutMs: 5000 });
+    await l.open();
+    const ati = await l.send("ATI");
+    const rv = await l.send("ATRV");
+    const r0100 = await l.send("0100");
+    await l.close();
+    out.textContent = `Bridge OK · adapter "${ati || "(no reply)"}" · ${rv || "–"} · 0100 → ${r0100 || "no reply (ignition off?)"}`;
+  } catch (err) { out.textContent = `Bridge test failed: ${err.message}`; try { await t.close(); } catch { /* ignore */ } }
+};
 $("set-weather").onchange = (e) => { settings = Settings.save(settings, { weather: e.target.checked }); drive.settings = settings; };
 $("set-tomtom").onchange = (e) => { settings = Settings.save(settings, { tomtomKey: e.target.value.trim() }); drive.settings = settings; };
 $("pack-refresh").onclick = async () => {

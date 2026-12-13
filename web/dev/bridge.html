@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OBD Bridge test</title>
+<style>body{font:16px system-ui;background:#0b0d11;color:#eee;padding:16px}pre{background:#171a21;padding:10px;border-radius:8px;white-space:pre-wrap}button{font:inherit;padding:8px 14px}</style></head>
+<body><h2>OBD Bridge test</h2><p>Connects to <code>ws://127.0.0.1:8765</code> and sends ATI, ATRV, 0100.</p>
+<button id="go">Run test</button><pre id="log">—</pre>
+<script type="module">
+import { ElmLink } from "../js/elm.js"; import { BridgeTransport } from "../js/bridge-transport.js";
+const log = (s) => (document.getElementById("log").textContent += s + "\n");
+document.getElementById("go").onclick = async () => {
+  document.getElementById("log").textContent = "";
+  const t = new BridgeTransport(); const l = new ElmLink(t, { timeoutMs: 5000 });
+  try { await l.open(); log("socket open");
+    for (const c of ["ATZ", "ATE0", "ATI", "ATRV", "0100"]) log(`${c} → ${JSON.stringify(await l.send(c))}`);
+    await l.close(); log("done"); } catch (e) { log("FAILED: " + e.message); }
+};
+</script></body></html>

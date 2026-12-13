@@ -39,4 +39,16 @@ export class BridgeTransport {
   }
 }
 
+/** True when the bridge app answers on localhost within `timeoutMs`. Opens and closes a probe socket. */
+export function probeBridge({ url = BRIDGE_URL, timeoutMs = 1200, wsFactory = (u) => new WebSocket(u) } = {}) {
+  return new Promise((resolve) => {
+    let ws;
+    try { ws = wsFactory(url); } catch { resolve(false); return; }
+    const done = (ok) => { clearTimeout(timer); try { ws.close(); } catch { /* ignore */ } resolve(ok); };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    ws.onopen = () => done(true);
+    ws.onerror = () => done(false);
+  });
+}
+
 const bridgeError = (err) => new Error(`OBD Bridge not reachable (${err.message}). Open the OBD Bridge app, tap Start bridge, then Connect again.`);
