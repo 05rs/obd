@@ -261,7 +261,18 @@ async function renderVersion() {
   catch { build = " · local build"; }
   $("app-version").textContent = `OBD Drive v${APP_VERSION} (${CACHE_VERSION})${build}`;
 }
-if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && !MOCK && location.protocol === "https:") {
+  // Apply updates immediately: when a new service worker takes over and no car is connected, reload to the new version.
+  navigator.serviceWorker.register("sw.js").then((reg) => {
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (reloading) return;
+    if (poller) { hint("Update installed · it will show after the next launch."); return; }
+    reloading = true; location.reload();
+  });
+}
 if (MOCK) { hint("Demo mode: simulated adapter and car."); connect(); }
 else if (settings.adapter === "bridge") { /* user taps Connect once the bridge app is running */ }
 else if (!WebSerialTransport.supported()) hint("This browser cannot reach Bluetooth serial devices. Open this page in Chrome for Android (version 138 or newer) over HTTPS, or use the OBD Bridge app (Settings → Adapter connection).");

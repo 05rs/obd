@@ -1,3 +1,3 @@
 // Single place for the app version. Bump CACHE_VERSION with every release so installed phones refresh the app shell.
-export const APP_VERSION = "0.7.1";
-export const CACHE_VERSION = "obd-drive-v9";
+export const APP_VERSION = "0.7.2";
+export const CACHE_VERSION = "obd-drive-v10";
