@@ -92,14 +92,13 @@ class TripStore(private val context: Context) {
         if (!FOLDER_RE.matches(folder.name)) return
         val files = (folder.listFiles { f -> f.isFile && FILE_RE.matches(f.name) } ?: emptyArray()).sortedBy { it.name }.map { TripFile(it.name, it.length(), sha256(it)) }
         val manifestSha = files.firstOrNull { it.name == "manifest.json" }?.sha256 ?: return
-        val hdr = manifest.optJSONObject("web_hdr")
         val meta = TripMeta(
             name = folder.name, bytes = files.sumOf { it.bytes }, sha256 = manifestSha,
             start = manifest.optLong("started_utc_ms").takeIf { it > 0 }, end = manifest.optLong("ended_utc_ms").takeIf { it > 0 },
             km = null, receivedAt = System.currentTimeMillis(), pulledAt = null, files = files,
         )
         save(list().filter { it.name != folder.name } + meta)
-        if (hdr != null) retention()
+        retention()
     }
     fun get(name: String): TripMeta? = list().firstOrNull { it.name == name }
     val waiting: Int get() = list().count { it.pulledAt == null }

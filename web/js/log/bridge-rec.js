@@ -11,8 +11,13 @@ export class BridgeRec {
     this.ws = null; this.open = false; this.hdr = null; this.queue = []; this.timer = null; this.tripId = null; this.pings = 0; this.onStatus = null;
   }
 
-  /** Start mirroring a trip: connects (and reconnects while the trip lasts) and announces it with the header row. */
-  begin(hdr) { this.hdr = hdr; this.queue = []; this.tripId = null; this.connect(); }
+  /** Start mirroring a trip: connects (and reconnects while the trip lasts) and announces it with the header row.
+   *  Called again on an engine-restart rotation: the open socket then carries a fresh trip.begin so the bridge splits too. */
+  begin(hdr) {
+    this.hdr = hdr; this.queue = []; this.tripId = null;
+    if (this.open && this.ws) { this.ws.send(JSON.stringify({ type: "trip.begin", hdr, perf: this.perf(), resumed: false })); return; }
+    this.connect();
+  }
 
   /** Forward a recorder row (hdr rows are sent as trip.begin instead). */
   row(r) {

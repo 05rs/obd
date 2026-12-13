@@ -16,6 +16,10 @@ class ElmTap(private val rec: TripRecorder) {
     private var txNs = 0L
     private val buf = StringBuilder()
 
+    /** Forget a half-finished command so it cannot leak into the next trip as a bogus timeout row. */
+    @Synchronized
+    fun reset() { cmd = null; buf.setLength(0) }
+
     @Synchronized
     fun tx(bytes: ByteArray) {
         val text = String(bytes, Charsets.ISO_8859_1).trim()
@@ -28,7 +32,7 @@ class ElmTap(private val rec: TripRecorder) {
     fun rx(bytes: ByteArray) {
         if (cmd == null) return
         buf.append(String(bytes, Charsets.ISO_8859_1))
-        if (buf.length > MAX_REPLY) buf.setLength(MAX_REPLY)
+        if (buf.length > MAX_REPLY) buf.delete(0, buf.length - MAX_REPLY)   // keep the tail: that is where the prompt arrives
         val idx = buf.indexOf(">")
         if (idx >= 0) emit(buf.substring(0, idx))
     }

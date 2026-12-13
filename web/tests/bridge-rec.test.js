@@ -27,6 +27,9 @@ test("begin announces the trip with the header, rows are mirrored, pings get pon
   sockets[0].onmessage({ data: JSON.stringify({ type: "trip.ack", id: "trip-20261213-0905" }) });
   assert.equal(rec.tripId, "trip-20261213-0905");
   rec.row({ k: "hdr" });                                       // header rows never go as web.row
+  rec.begin({ k: "hdr", vin: "V", restart: true });            // engine restart: a fresh trip.begin on the same socket
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "trip.begin", hdr: { k: "hdr", vin: "V", restart: true }, perf: 1234, resumed: false });
+  assert.equal(sockets.length, 1);
   rec.end({ km: 1 }, "disconnect");
   assert.deepEqual(sockets[0].sent.at(-1), { type: "trip.end", summary: { km: 1 }, reason: "disconnect" });
   assert.equal(sockets[0].closed, true);

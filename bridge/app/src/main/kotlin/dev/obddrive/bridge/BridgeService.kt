@@ -53,7 +53,7 @@ class BridgeService : Service() {
     private var worker: Thread? = null
     private var speaker: Speaker? = null
     private val tripStore by lazy { TripStore(this) }
-    private val recorder by lazy { TripRecorder(this, tripStore, BuildConfig.VERSION_NAME).also { r -> r.onStatus = { s -> publish(s) } } }
+    private val recorder by lazy { TripRecorder(this, tripStore, BuildConfig.VERSION_NAME).also { r -> r.onStatus = { s -> publish(s) }; r.onEnded = { maybeOpenSync() } } }
     private val elmTap by lazy { ElmTap(recorder) }
     private var streams: SensorStreams? = null
 
@@ -134,17 +134,26 @@ class BridgeService : Service() {
     }
 
     // ---- bridge-side trip recording (data logging v2, phase 1) -------------------------------------------------
+    @Synchronized
     private fun recBegin(msg: JSONObject) {
+        // The web app re-announces after a socket drop with resumed=true: keep the running trip instead of splitting it.
+        if (msg.optBoolean("resumed") && recorder.active) {
+            server?.sendRec(JSONObject().put("type", "trip.ack").put("id", recorder.id).put("ns", TripRecorder.ns()).toString())
+            return
+        }
+        streams?.stop(); streams = null
+        elmTap.reset()
         val name = recorder.begin(msg.optJSONObject("hdr"), if (msg.has("perf")) msg.optDouble("perf") else null)
-        streams?.stop()
-        streams = SensorStreams(this, recorder).also { it.start() }
+        streams = SensorStreams(this, recorder).also { s -> handler.post { s.start() } }
         server?.sendRec(JSONObject().put("type", "trip.ack").put("id", name).put("ns", TripRecorder.ns()).toString())
     }
 
-    private fun recEnd(summary: JSONObject?, reason: String) {
-        streams?.stop(); streams = null
-        if (recorder.active) recorder.end(summary, reason)
+    @Synchronized
+    private fun recEnd(summary: JSONObject?, reason: String, joinMs: Long = 0) {
+        streams?.let { s -> handler.post { s.stop() } }; streams = null
+        if (recorder.active) recorder.end(summary, reason, joinMs)
     }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Accepts {"speak":"text"}; anything else is ignored. */
     private fun speakJson(message: String) {
@@ -162,7 +171,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         running = false
-        recEnd(null, "bridge stopped")
+        recEnd(null, "bridge stopped", joinMs = 3000)
         speaker?.shutdown(); speaker = null
         closeBluetooth()
         try { server?.stop(500) } catch (_: Exception) {}
@@ -234,6 +243,7 @@ class BridgeService : Service() {
         override fun onMessage(conn: WebSocket, message: ByteBuffer) {
             val b = ByteArray(message.remaining()); message.get(b)
             if (isTrips(conn)) { tripBytes(conn, b); return }
+            if (isRec(conn) || isTts(conn)) return          // only "/" may reach the adapter
             writeToAdapter(b)
         }
 
@@ -286,9 +296,12 @@ class BridgeService : Service() {
     }
 
     private fun startInForeground(text: String) {
-        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, build(text), type)
-        else startForeground(NOTIFICATION_ID, build(text))
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTIFICATION_ID, build(text)); return }
+        val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val withLocation = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (located) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+        // Android 14 refuses the location type when the service was started from the background: fall back to the plain type.
+        runCatching { startForeground(NOTIFICATION_ID, build(text), withLocation) }
+            .onFailure { startForeground(NOTIFICATION_ID, build(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
     }
 
     private fun notify(text: String) { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(text)) }

@@ -25,8 +25,8 @@ class SegmentWriter(private val dir: File) {
             val target = File(part.parentFile, finalName)
             val digest = MessageDigest.getInstance("SHA-256")
             FileOutputStream(target).use { fos ->
-                GZIPOutputStream(fos, 64 * 1024).use { gz -> part.inputStream().use { it.copyTo(gz) } }
-                fos.fd.sync()
+                // sync while the descriptor is still open: GZIPOutputStream.close() closes fos too
+                GZIPOutputStream(fos, 64 * 1024).use { gz -> part.inputStream().use { it.copyTo(gz) }; gz.finish(); gz.flush(); fos.fd.sync() }
             }
             target.inputStream().use { input -> val b = ByteArray(1 shl 16); while (true) { val n = input.read(b); if (n < 0) break; digest.update(b, 0, n) } }
             val lines = if (rows >= 0) rows else if (part.name.endsWith(".jsonl.part")) part.useLines { it.count().toLong() } else -1L
@@ -69,7 +69,7 @@ class SegmentWriter(private val dir: File) {
         syncIfDue(nowMs)
     }
 
-    private fun rotateIfDue(nowMs: Long) { if (rows != null && nowMs - openedAt >= SEGMENT_MS) { close(); open(nowMs) } }
+    private fun rotateIfDue(nowMs: Long) { if (rows != null && nowMs - openedAt >= SEGMENT_MS) { runCatching { close() }; open(nowMs) } }
 
     private fun syncIfDue(nowMs: Long) {
         if (nowMs - lastSync < FSYNC_MS) return
@@ -77,11 +77,11 @@ class SegmentWriter(private val dir: File) {
         runCatching { rows?.fd?.sync() }; runCatching { imu?.fd?.sync() }
     }
 
-    /** Seal the open segment(s). */
+    /** Seal the open segment(s); each file independently, so one failure cannot skip the other. */
     fun close() {
         val r = rows; val i = imu
         rows = null; imu = null
-        r?.let { runCatching { it.fd.sync() }; it.close(); seal(File(dir, name("jsonl")), recovered = false, rows = rowCount)?.let(sealed::add) }
-        i?.let { runCatching { it.fd.sync() }; it.close(); seal(File(dir, name("imu.bin")), recovered = false)?.let(sealed::add) }
+        r?.let { f -> runCatching { runCatching { f.fd.sync() }; f.close(); seal(File(dir, name("jsonl")), recovered = false, rows = rowCount)?.let(sealed::add) } }
+        i?.let { f -> runCatching { runCatching { f.fd.sync() }; f.close(); seal(File(dir, name("imu.bin")), recovered = false)?.let(sealed::add) } }
     }
 }
